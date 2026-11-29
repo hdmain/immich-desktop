@@ -1,7 +1,7 @@
 # Maintainer: gardar <aur@gardar.net>
 
 pkgname=immich-desktop
-pkgver=0.2.4
+pkgver=0.2.5
 pkgrel=1
 pkgdesc="Unofficial native Qt desktop client for Immich"
 arch=('x86_64')
