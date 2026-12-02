@@ -125,6 +125,8 @@ public:
     void setFavorite(const QStringList &assetIds, bool favorite);
     // Moves photos into or out of the archive (asset.update).
     void setArchived(const QStringList &assetIds, bool archived);
+    void setLocation(const QStringList &assetIds, double latitude, double longitude);
+    void searchPlaces(const QString &name);
     // Stops a download started with downloadAsset and removes the partial file.
     void cancelDownload(const QString &assetId);
     void restoreFromTrash(const QStringList &assetIds);
@@ -204,6 +206,10 @@ signals:
     void favoriteFailed(const QStringList &assetIds, const QString &message);
     void archivedChanged(const QStringList &assetIds, bool archived);
     void archiveFailed(const QStringList &assetIds, const QString &message);
+    void locationChanged(const QStringList &assetIds, double latitude, double longitude);
+    void locationFailed(const QStringList &assetIds, const QString &message);
+    void placesFound(const QString &name, const QList<Aurora::ImmichPlaceMatch> &places);
+    void placesSearchFailed(const QString &name, const QString &message);
     // A download that didn't finish; message is empty when it was cancelled.
     void downloadFailed(const QString &assetId, const QString &message);
     // assetIds is empty when everything in the trash was restored.

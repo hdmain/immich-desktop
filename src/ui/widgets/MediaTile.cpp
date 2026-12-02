@@ -501,6 +501,7 @@ void MediaTile::contextMenuEvent(QContextMenuEvent *event)
         menu.addAction(tr("Share link…"), this, [this] { emit shareRequested(m_asset); });
         menu.addAction(m_asset.favorite ? tr("Remove from favorites") : tr("Add to favorites"),
                        this, [this] { emit favoriteRequested(m_asset, !m_asset.favorite); });
+        menu.addAction(tr("Set location…"), this, [this] { emit locationRequested(m_asset); });
         menu.addSeparator();
         menu.addAction(tr("Move to trash"), this, [this] { emit trashRequested(m_asset); });
         menu.addAction(tr("Delete permanently"), this,

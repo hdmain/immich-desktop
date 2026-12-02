@@ -2962,6 +2962,84 @@ void ImmichClient::setFavorite(const QStringList &assetIds, bool favorite)
     });
 }
 
+void ImmichClient::setLocation(const QStringList &assetIds, double latitude, double longitude)
+{
+    if (!ensureConfigured(tr("Location")))
+        return;
+
+    QStringList ids;
+    QJsonArray idArray;
+    for (const QString &id : assetIds) {
+        const QString trimmed = id.trimmed();
+        if (isValidImmichId(trimmed)) {
+            ids.append(trimmed);
+            idArray.append(trimmed);
+        }
+    }
+    if (ids.isEmpty())
+        return;
+
+    QJsonObject body;
+    body.insert(QStringLiteral("ids"), idArray);
+    body.insert(QStringLiteral("latitude"), latitude);
+    body.insert(QStringLiteral("longitude"), longitude);
+
+    QNetworkRequest request = authenticatedRequest(apiUrl(QStringLiteral("/assets")));
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    request.setRawHeader("Accept", "application/json");
+    auto *reply = m_network->put(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, ids, latitude, longitude] {
+        const QByteArray body = reply->readAll();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 403)
+            emit locationFailed(
+                ids, tr("Changing the location needs the asset.update permission on your API key."));
+        else if (reply->error() != QNetworkReply::NoError)
+            emit locationFailed(ids, errorMessage(reply, body));
+        else
+            emit locationChanged(ids, latitude, longitude);
+        reply->deleteLater();
+    });
+}
+
+void ImmichClient::searchPlaces(const QString &name)
+{
+    if (!isConfigured() || name.trimmed().isEmpty())
+        return;
+    QUrl url = apiUrl(QStringLiteral("/search/places"));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("name"), name.trimmed());
+    url.setQuery(query);
+    QNetworkRequest request = authenticatedRequest(url);
+    request.setRawHeader("Accept", "application/json");
+    auto *reply = m_network->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, name] {
+        reply->deleteLater();
+        const QByteArray body = reply->readAll();
+        if (reply->error() != QNetworkReply::NoError) {
+            emit placesSearchFailed(name, errorMessage(reply, body));
+            return;
+        }
+        QList<ImmichPlaceMatch> places;
+        for (const QJsonValue &value : QJsonDocument::fromJson(body).array()) {
+            const QJsonObject object = value.toObject();
+            ImmichPlaceMatch place;
+            place.name = object.value(QStringLiteral("name")).toString();
+            QStringList region;
+            for (const char *key : {"admin2name", "admin1name"}) {
+                const QString part = object.value(QLatin1String(key)).toString();
+                if (!part.isEmpty() && part != place.name && !region.contains(part))
+                    region << part;
+            }
+            place.region = region.join(QStringLiteral(", "));
+            place.latitude = object.value(QStringLiteral("latitude")).toDouble();
+            place.longitude = object.value(QStringLiteral("longitude")).toDouble();
+            places.append(place);
+        }
+        emit placesFound(name, places);
+    });
+}
+
 void ImmichClient::setArchived(const QStringList &assetIds, bool archived)
 {
     if (!ensureConfigured(tr("Archive")))

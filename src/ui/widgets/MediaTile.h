@@ -60,6 +60,7 @@ signals:
     void trashRequested(const Aurora::ImmichAsset &asset);
     void deleteRequested(const Aurora::ImmichAsset &asset);
     void favoriteRequested(const Aurora::ImmichAsset &asset, bool favorite);
+    void locationRequested(const Aurora::ImmichAsset &asset);
     // A click meant for selecting: Ctrl/Shift held, the check circle, or any
     // click while selecting.
     void selectionClicked(const Aurora::ImmichAsset &asset, Qt::KeyboardModifiers modifiers);

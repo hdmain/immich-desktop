@@ -38,6 +38,7 @@ private:
     void requestDetails();
     void showDetails(const ImmichAssetDetails &details);
     void showAlbums(const QList<ImmichAlbum> &albums);
+    void editLocation();
     void clearContent();
     QWidget *addSection(const QString &iconResource, const QString &title,
                         const QList<QWidget *> &lines);
@@ -55,6 +56,7 @@ private:
     QHash<QString, QList<ImmichAlbum>> m_albumsByAsset;
     QHash<QString, QString> m_albumErrors;
     QHash<QString, QLabel *> m_avatars;
+    ImmichAssetDetails m_details;
 };
 
 } // namespace Aurora

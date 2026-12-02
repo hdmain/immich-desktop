@@ -1,6 +1,7 @@
 #include "ui/widgets/AssetInfoPanel.h"
 
 #include "ui/IconUtils.h"
+#include "ui/widgets/LocationDialog.h"
 
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -11,6 +12,7 @@
 #include <QScrollArea>
 #include <QShowEvent>
 #include <QStyle>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace Aurora {
@@ -97,6 +99,16 @@ AssetInfoPanel::AssetInfoPanel(ImmichClient *client, QWidget *parent)
                 if (assetId == m_assetId)
                     m_status->setText(tr("Details unavailable\n%1").arg(message));
             });
+    connect(m_client, &ImmichClient::locationChanged, this, [this](const QStringList &assetIds) {
+        if (!assetIds.contains(m_assetId))
+            return;
+        requestDetails();
+        // Immich looks up the city in the background, so check again shortly.
+        QTimer::singleShot(3000, this, [this, id = m_assetId] {
+            if (id == m_assetId && isVisible())
+                requestDetails();
+        });
+    });
     connect(m_client, &ImmichClient::assetAlbumsLoaded, this,
             [this](const QString &assetId, const QList<ImmichAlbum> &albums) {
                 m_albumsByAsset.insert(assetId, albums);
@@ -165,6 +177,7 @@ void AssetInfoPanel::clearContent()
 void AssetInfoPanel::showDetails(const ImmichAssetDetails &details)
 {
     clearContent();
+    m_details = details;
     m_status->hide();
     const QLocale locale;
 
@@ -206,7 +219,9 @@ void AssetInfoPanel::showDetails(const ImmichAssetDetails &details)
     if (!cameraLines.isEmpty())
         addSection(QStringLiteral(":/icons/camera.svg"), tr("Camera"), cameraLines);
 
-    if (details.hasLocation || !details.city.isEmpty()) {
+    // Other users' photos can't be edited, so only show their location if there is one.
+    const bool editable = !details.sharedByOtherUser;
+    if (details.hasLocation || !details.city.isEmpty() || editable) {
         QList<QWidget *> locationLines;
         QStringList place;
         for (const QString &part : {details.city, details.state, details.country}) {
@@ -232,6 +247,13 @@ void AssetInfoPanel::showDetails(const ImmichAssetDetails &details)
             map->setAlignment(Qt::AlignCenter);
             map->setMinimumHeight(96);
             locationLines << map;
+        } else if (place.isEmpty()) {
+            locationLines << makeLabel(tr("No location"), true);
+        }
+        if (editable) {
+            auto *editLink = makeLink(details.hasLocation ? tr("Edit location") : tr("Add location"));
+            connect(editLink, &QPushButton::clicked, this, &AssetInfoPanel::editLocation);
+            locationLines << editLink;
         }
         addSection(QStringLiteral(":/icons/map-pin.svg"), tr("Location"), locationLines);
     }
@@ -387,6 +409,11 @@ QWidget *AssetInfoPanel::addSection(const QString &iconResource, const QString &
 
     m_content->addWidget(section);
     return section;
+}
+
+void AssetInfoPanel::editLocation()
+{
+    LocationDialog::editLocation(m_client, m_details, this);
 }
 
 QLabel *AssetInfoPanel::makeLabel(const QString &text, bool muted)

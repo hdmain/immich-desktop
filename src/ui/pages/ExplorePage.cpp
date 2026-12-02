@@ -9,6 +9,7 @@
 #include "ui/TileSelection.h"
 #include "ui/widgets/FlowLayout.h"
 #include "ui/widgets/DayHeader.h"
+#include "ui/widgets/LocationDialog.h"
 #include "ui/widgets/MediaTile.h"
 #include "ui/widgets/MediaViewerDialog.h"
 #include "ui/widgets/ScrollToTopButton.h"
@@ -462,6 +463,10 @@ ExplorePage::ExplorePage(ThemeManager *themeManager, ImmichClient *client, QWidg
                                        : tr("Move %n photos out of the archive?", nullptr, count)))
             return;
         m_client->setArchived(ids, archive);
+    });
+    connect(bar, &SelectionBar::locationRequested, this, [this] {
+        LocationDialog::editLocation(m_client, m_collectionSelection->ordered(collectionOrder()),
+                                     this);
     });
     connect(bar, &SelectionBar::trashRequested, this,
             [this] { emit trashAssetsRequested(selectedCollectionAssets()); });
@@ -1516,6 +1521,7 @@ void ExplorePage::showCollectionSelectionMenu(const QPoint &globalPos)
                        [bar, allFavorite] { emit bar->favoriteRequested(!allFavorite); });
         menu.addAction(archive ? tr("Move out of Archive") : tr("Move to Archive"), bar,
                        [bar, archive] { emit bar->archiveRequested(!archive); });
+        menu.addAction(tr("Set location…"), bar, &SelectionBar::locationRequested);
         menu.addSeparator();
         menu.addAction(tr("Move to trash"), bar, &SelectionBar::trashRequested);
     }
@@ -1707,6 +1713,9 @@ void ExplorePage::appendCollectionAssets(const QList<ImmichAsset> &assets)
                 [this](const ImmichAsset &asset) { openAsset(asset, AssetSource::Collection); });
         connect(tile, &MediaTile::infoRequested, this, [this](const ImmichAsset &asset) {
             openAsset(asset, AssetSource::Collection)->setInfoPanelVisible(true);
+        });
+        connect(tile, &MediaTile::locationRequested, this, [this](const ImmichAsset &asset) {
+            LocationDialog::editLocation(m_client, QStringList{asset.id}, this);
         });
         connect(tile, &MediaTile::favoriteRequested, this,
                 [this](const ImmichAsset &asset, bool favorite) {

@@ -6,10 +6,12 @@
 #include "core/TlsConfig.h"
 
 #include <QDateTime>
+#include <QPointF>
 #include <QSettings>
 #include <QString>
 #include <QStringList>
 #include <memory>
+#include <optional>
 
 namespace Aurora {
 
@@ -143,6 +145,13 @@ public:
     AssetSort loadSort(const QString &view, const AssetSort &fallback = {}) const;
     void saveSort(const QString &view, const AssetSort &sort);
     void clearSort(const QString &view);
+
+    // Where Immich had a photo before this app first moved it, for "Reset to original".
+    // An entry without a location means it wasn't known (bulk edit, or no location).
+    bool hasOriginalLocation(const QString &assetId) const;
+    std::optional<QPointF> loadOriginalLocation(const QString &assetId) const;
+    void saveOriginalLocation(const QString &assetId, const std::optional<QPointF> &location);
+    void removeOriginalLocation(const QString &assetId);
 
     DownloadSettings loadDownload() const;
     void saveDownload(const DownloadSettings &download);

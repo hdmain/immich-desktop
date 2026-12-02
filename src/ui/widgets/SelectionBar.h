@@ -38,6 +38,7 @@ signals:
     void downloadRequested();
     void favoriteRequested(bool favorite);
     void archiveRequested(bool archive);
+    void locationRequested();
     void trashRequested();
     void deleteRequested();
     void restoreRequested();
@@ -67,6 +68,7 @@ private:
     QPushButton *m_download;
     QPushButton *m_favorite;
     QPushButton *m_archive;
+    QPushButton *m_location;
     QPushButton *m_trash;
     QPushButton *m_delete;
     QPushButton *m_restore;

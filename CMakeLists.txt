@@ -124,6 +124,8 @@ set(IMMICH_SOURCES
     src/ui/widgets/DayHeader.h
     src/ui/widgets/FlowLayout.cpp
     src/ui/widgets/FlowLayout.h
+    src/ui/widgets/LocationDialog.cpp
+    src/ui/widgets/LocationDialog.h
     src/ui/widgets/MediaTile.cpp
     src/ui/widgets/MediaTile.h
     src/ui/widgets/NoWheelComboBox.h

@@ -10,6 +10,7 @@
 #include "ui/TileNavigation.h"
 #include "ui/TileSelection.h"
 #include "ui/widgets/DayHeader.h"
+#include "ui/widgets/LocationDialog.h"
 #include "ui/widgets/MediaTile.h"
 #include "ui/widgets/MediaViewerDialog.h"
 #include "ui/widgets/ScrollToTopButton.h"
@@ -395,6 +396,9 @@ LibraryPage::LibraryPage(ThemeManager *themeManager, ImmichClient *client,
                                        : tr("Move %n photos out of the archive?", nullptr, count)))
             return;
         m_client->setArchived(ids, archive);
+    });
+    connect(m_selectionBar, &SelectionBar::locationRequested, this, [this] {
+        LocationDialog::editLocation(m_client, m_selection->ordered(selectableOrder()), this);
     });
     connect(m_selectionBar, &SelectionBar::trashRequested, this,
             [this] { trashAssets(selectedAssets()); });
@@ -1141,6 +1145,7 @@ void LibraryPage::showSelectionMenu(const QPoint &globalPos)
                    });
     menu.addAction(archiveScope() ? tr("Move out of Archive") : tr("Move to Archive"),
                    m_selectionBar, [this] { emit m_selectionBar->archiveRequested(!archiveScope()); });
+    menu.addAction(tr("Set location…"), m_selectionBar, &SelectionBar::locationRequested);
     menu.addSeparator();
     menu.addAction(tr("Move to trash"), this, [this] { trashAssets(selectedAssets()); });
     menu.addAction(tr("Delete permanently"), this,
@@ -1614,6 +1619,9 @@ void LibraryPage::appendAssetsToTimeline(const QList<ImmichAsset> &assets)
         });
         connect(tile, &MediaTile::trashRequested, this, &LibraryPage::trashAsset);
         connect(tile, &MediaTile::deleteRequested, this, &LibraryPage::deleteAssetPermanently);
+        connect(tile, &MediaTile::locationRequested, this, [this](const ImmichAsset &asset) {
+            LocationDialog::editLocation(m_client, QStringList{asset.id}, this);
+        });
         connect(tile, &MediaTile::favoriteRequested, this,
                 [this](const ImmichAsset &asset, bool favorite) {
                     m_favoriteRequests.insert(asset.id);
