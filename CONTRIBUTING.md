@@ -46,6 +46,22 @@ CI builds packages on push; failures on packaging jobs are worth checking even f
 - Include OS, app version (or beta commit), Immich server version, and steps to reproduce when reporting bugs.
 - Feature requests should describe the problem and a concrete proposal, not only a wishlist item.
 
+## Maintainers: AUR publishing
+
+Tagged releases call [`.github/workflows/aur.yml`](.github/workflows/aur.yml), which pushes
+`aur/PKGBUILD` to the Arch Linux AUR package `immich-desktop`.
+
+Required setup (one-time):
+
+1. Create an AUR account for CI (or use a dedicated bot account).
+2. Add the CI SSH **public** key to that account on the AUR.
+3. Store the matching private key as the repository secret `AUR_SSH_PRIVATE_KEY`.
+4. Ask an existing AUR maintainer to add the bot as a co-maintainer of `immich-desktop`.
+5. Smoke-test with **Actions → Publish AUR package → Run workflow** and version `0.2.5`
+   (or the current release).
+
+Without `AUR_SSH_PRIVATE_KEY`, the job skips with a notice and the AUR stays unchanged.
+
 ## License
 
 Contributions are licensed under the MIT terms in [LICENSE.txt](LICENSE.txt).

@@ -66,12 +66,14 @@ ConnectionPage::ConnectionPage(ImmichClient *client, QWidget *parent)
     auto *title = new QLabel(tr("Immich server"), card);
     title->setProperty("section", true);
     auto *description = new QLabel(
-        tr("Connect this desktop client to your Immich instance. The API key needs "
-           "user.read, asset.read, asset.view, asset.upload, asset.download, "
-           "asset.delete, and person.read permissions; album.read, tag.read and folder.read "
-           "are optional and enable the Albums, Tags and Folders sections (album.read also "
-           "lists a photo's albums). An optional local URL is preferred automatically when "
-           "reachable."),
+        tr("Connect with a server URL and an Immich API key (not your email/password or "
+           "OAuth login). In the Immich web app: profile picture → Account Settings → "
+           "API Keys → New API Key — copy the secret once. The key needs user.read, "
+           "asset.read, asset.view, asset.upload, asset.download, asset.delete, and "
+           "person.read; album.read, tag.read and folder.read enable the Albums, Tags "
+           "and Folders sections (album.read also lists a photo's albums); "
+           "albumAsset.create lets Folder Sync add uploads to an album. An optional "
+           "local URL is preferred automatically when reachable."),
         card);
     description->setProperty("subheading", true);
     description->setWordWrap(true);
