@@ -76,8 +76,10 @@ yay -S immich-desktop   # or any other AUR helper
 **Windows (winget):**
 
 ```bash
-winget install hdmain.immich-desktop
+winget install immich-desktop
 ```
+
+(Package id is `hdmain.immich-desktop`; `immich-desktop` is the winget moniker.)
 
 Or grab Windows (`.exe` / `.msi`), Linux `.deb`, or AppImage (`x86_64` / `aarch64`)
 from the [latest release](https://github.com/hdmain/immich-desktop/releases/latest) (currently **v0.2.5**).
