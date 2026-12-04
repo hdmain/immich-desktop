@@ -73,7 +73,7 @@ yay -S immich-desktop   # or any other AUR helper
 
 ### Other packages
 
-**Windows (winget):**
+**Windows (winget):** pending approval in [winget-pkgs#497225](https://github.com/microsoft/winget-pkgs/pull/497225). After it merges:
 
 ```bash
 winget install immich-desktop
