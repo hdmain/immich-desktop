@@ -73,7 +73,13 @@ yay -S immich-desktop   # or any other AUR helper
 
 ### Other packages
 
-Grab Windows (`.exe` / `.msi`), Linux `.deb`, or AppImage (`x86_64` / `aarch64`)
+**Windows (winget):**
+
+```bash
+winget install hdmain.immich-desktop
+```
+
+Or grab Windows (`.exe` / `.msi`), Linux `.deb`, or AppImage (`x86_64` / `aarch64`)
 from the [latest release](https://github.com/hdmain/immich-desktop/releases/latest) (currently **v0.2.5**).
 Snap Store ships `amd64` and `arm64`.
 
