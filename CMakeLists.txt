@@ -310,29 +310,33 @@ install(FILES LICENSE.txt
 )
 
 if(WIN32)
+    # Deploy Qt (+ MSVC runtime) into the install tree during cpack/install.
+    # Copying only from the build dir is brittle: --compiler-runtime can miss the
+    # CRT there, and WiX then ships an immich.exe that dies with 0xC0000135.
     install(CODE "
-        set(runtime_dir \"$<TARGET_FILE_DIR:immich>\")
-        file(GLOB runtime_dlls \"\${runtime_dir}/*.dll\")
-        if(runtime_dlls)
-            file(INSTALL
-                DESTINATION \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\"
-                TYPE FILE
-                FILES \${runtime_dlls}
-            )
+        set(_immich_exe \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/$<TARGET_FILE_NAME:immich>\")
+        if(NOT EXISTS \"\${_immich_exe}\")
+            message(FATAL_ERROR \"windeployqt: installed executable missing: \${_immich_exe}\")
         endif()
-
-        file(GLOB runtime_children LIST_DIRECTORIES true \"\${runtime_dir}/*\")
-        foreach(child IN LISTS runtime_children)
-            if(IS_DIRECTORY \"\${child}\")
-                file(GLOB plugin_dlls \"\${child}/*.dll\")
-                if(plugin_dlls)
-                    get_filename_component(plugin_name \"\${child}\" NAME)
-                    file(INSTALL
-                        DESTINATION \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/\${plugin_name}\"
-                        TYPE FILE
-                        FILES \${plugin_dlls}
-                    )
-                endif()
+        execute_process(
+            COMMAND \"${WINDEPLOYQT_EXECUTABLE}\"
+                --no-translations
+                --compiler-runtime
+                \"\${_immich_exe}\"
+            RESULT_VARIABLE _windeployqt_result
+            OUTPUT_VARIABLE _windeployqt_out
+            ERROR_VARIABLE _windeployqt_err
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_STRIP_TRAILING_WHITESPACE
+        )
+        if(NOT _windeployqt_result EQUAL 0)
+            message(FATAL_ERROR
+                \"windeployqt failed (\${_windeployqt_result}):\\n\${_windeployqt_out}\\n\${_windeployqt_err}\")
+        endif()
+        foreach(_crt IN ITEMS MSVCP140.dll VCRUNTIME140.dll VCRUNTIME140_1.dll)
+            if(NOT EXISTS \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/\${_crt}\")
+                message(FATAL_ERROR
+                    \"MSVC runtime \${_crt} missing after windeployqt; installer would fail with 0xC0000135\")
             endif()
         endforeach()
     ")

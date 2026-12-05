@@ -80,11 +80,18 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP "msi-verify"
           if (Test-Path $root) { Remove-Item -Recurse -Force $root }
           New-Item -ItemType Directory -Force -Path $root | Out-Null
-          msiexec /a $msi.FullName /qn TARGETDIR=$root
-          if ($LASTEXITCODE -ne 0) { throw "msiexec administrative extract failed: $LASTEXITCODE" }
+          # msiexec is async if invoked bare; wait for the real exit code.
+          $proc = Start-Process -FilePath msiexec.exe -Wait -PassThru -ArgumentList @(
+            '/a', $msi.FullName, '/qn', "TARGETDIR=$root"
+          )
+          if ($proc.ExitCode -ne 0) {
+            throw "msiexec administrative extract failed: $($proc.ExitCode)"
+          }
           $bin = Get-ChildItem -Recurse $root -Filter immich.exe | Select-Object -First 1
           if (-not $bin) { throw "immich.exe missing from MSI" }
           $dir = $bin.DirectoryName
+          Write-Host "Installed bin: $dir"
+          Get-ChildItem $dir -Filter *.dll | Select-Object -ExpandProperty Name | Sort-Object
           foreach ($dll in @('MSVCP140.dll','VCRUNTIME140.dll','VCRUNTIME140_1.dll')) {
             $path = Join-Path $dir $dll
             if (-not (Test-Path $path)) {
