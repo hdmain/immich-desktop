@@ -127,6 +127,11 @@ public:
     void setArchived(const QStringList &assetIds, bool archived);
     void setLocation(const QStringList &assetIds, double latitude, double longitude);
     void searchPlaces(const QString &name);
+    void loadMapMarkers(bool favoritesOnly, bool includeArchived);
+    // The last unfiltered markers, shared by the Map page and the info panel's map.
+    bool hasMapMarkers() const { return m_mapMarkersFresh; }
+    const QList<ImmichMapMarker> &mapMarkers() const { return m_mapMarkers; }
+    QString mapStyleUrl(bool dark) const;
     // Stops a download started with downloadAsset and removes the partial file.
     void cancelDownload(const QString &assetId);
     void restoreFromTrash(const QStringList &assetIds);
@@ -147,6 +152,7 @@ public slots:
 signals:
     void configurationChanged(bool configured);
     void serverVersionChanged();
+    void mapStyleChanged();
     void recentlyViewedChanged();
     void randomAssetsLoaded(const QString &kind, const QString &value,
                             const QList<Aurora::ImmichAsset> &assets, bool more);
@@ -210,6 +216,9 @@ signals:
     void locationFailed(const QStringList &assetIds, const QString &message);
     void placesFound(const QString &name, const QList<Aurora::ImmichPlaceMatch> &places);
     void placesSearchFailed(const QString &name, const QString &message);
+    void mapMarkersLoaded(const QList<Aurora::ImmichMapMarker> &markers, bool favoritesOnly,
+                          bool includeArchived);
+    void mapMarkersFailed(const QString &message);
     // A download that didn't finish; message is empty when it was cancelled.
     void downloadFailed(const QString &assetId, const QString &message);
     // assetIds is empty when everything in the trash was restored.
@@ -224,6 +233,7 @@ signals:
 
 private:
     void loadServerVersion();
+    void loadServerConfig();
     static QString normalizeServerUrl(QString url);
     static QUrl apiUrlForBase(const QString &serverUrl, const QString &path);
     static bool isTransientNetworkError(QNetworkReply *reply);
@@ -314,6 +324,10 @@ private:
     bool m_pollInFlight = false;
     quint64 m_searchGeneration = 0;
     QVersionNumber m_serverVersion;
+    QString m_mapLightStyleUrl;
+    QList<ImmichMapMarker> m_mapMarkers;
+    bool m_mapMarkersFresh = false;
+    QString m_mapDarkStyleUrl;
     bool m_rememberViewed = true;
     quint64 m_collectionGeneration = 0; // Bumped when a collection starts loading.
     // Next-page cursors for size/rating searches ("library", "collection"); both

@@ -398,7 +398,8 @@ LibraryPage::LibraryPage(ThemeManager *themeManager, ImmichClient *client,
         m_client->setArchived(ids, archive);
     });
     connect(m_selectionBar, &SelectionBar::locationRequested, this, [this] {
-        LocationDialog::editLocation(m_client, m_selection->ordered(selectableOrder()), this);
+        LocationDialog::editLocation(m_client, m_themeManager,
+                                     m_selection->ordered(selectableOrder()), this);
     });
     connect(m_selectionBar, &SelectionBar::trashRequested, this,
             [this] { trashAssets(selectedAssets()); });
@@ -1604,7 +1605,8 @@ void LibraryPage::appendAssetsToTimeline(const QList<ImmichAsset> &assets)
             tile->setHoverPreview(m_videoHoverPreview);
         section->tiles.append(tile);
         m_tilesById.insert(asset.id, tile);
-        connect(tile, &MediaTile::activated, this, &LibraryPage::openAsset);
+        connect(tile, &MediaTile::activated, this,
+                [this](const ImmichAsset &asset) { openAsset(asset); });
         connect(tile, &MediaTile::infoRequested, this, [this](const ImmichAsset &asset) {
             if (MediaViewerDialog *viewer = openAsset(asset))
                 viewer->setInfoPanelVisible(true);
@@ -1620,7 +1622,7 @@ void LibraryPage::appendAssetsToTimeline(const QList<ImmichAsset> &assets)
         connect(tile, &MediaTile::trashRequested, this, &LibraryPage::trashAsset);
         connect(tile, &MediaTile::deleteRequested, this, &LibraryPage::deleteAssetPermanently);
         connect(tile, &MediaTile::locationRequested, this, [this](const ImmichAsset &asset) {
-            LocationDialog::editLocation(m_client, QStringList{asset.id}, this);
+            LocationDialog::editLocation(m_client, m_themeManager, QStringList{asset.id}, this);
         });
         connect(tile, &MediaTile::favoriteRequested, this,
                 [this](const ImmichAsset &asset, bool favorite) {
@@ -1666,7 +1668,8 @@ void LibraryPage::prependLocalAsset(const ImmichAsset &asset)
     section->tiles.prepend(tile);
     m_tilesById.insert(asset.id, tile);
     m_localAssetIds.insert(asset.id);
-    connect(tile, &MediaTile::activated, this, &LibraryPage::openAsset);
+    connect(tile, &MediaTile::activated, this,
+            [this](const ImmichAsset &asset) { openAsset(asset); });
     connect(tile, &MediaTile::highlighted, this, [this](const ImmichAsset &highlighted) {
         m_currentAsset = highlighted;
     });
@@ -2612,7 +2615,14 @@ void LibraryPage::handleUploadQueueChanged(int pendingCount)
     m_status->setText(tr("%n file(s) waiting to upload", nullptr, pendingCount));
 }
 
-MediaViewerDialog *LibraryPage::openAsset(const ImmichAsset &asset)
+void LibraryPage::openAssets(const QList<ImmichAsset> &assets, int index)
+{
+    if (index < 0 || index >= assets.size())
+        return;
+    openAsset(assets.at(index), MediaViewerDialog::neighborsIn(assets));
+}
+
+MediaViewerDialog *LibraryPage::openAsset(const ImmichAsset &asset, NeighborProvider neighbors)
 {
     m_currentAsset = asset;
     if (asset.isLocalPending()) {
@@ -2623,10 +2633,9 @@ MediaViewerDialog *LibraryPage::openAsset(const ImmichAsset &asset)
     if (asset.isVideo() && m_videoHoverPreview)
         m_videoHoverPreview->stop();
 
-    auto *viewer = new MediaViewerDialog(
-        m_themeManager, m_client, asset,
-        [this](const QString &assetId, int step) { return adjacentAsset(assetId, step); },
-        this);
+    if (!neighbors)
+        neighbors = [this](const QString &assetId, int step) { return adjacentAsset(assetId, step); };
+    auto *viewer = new MediaViewerDialog(m_themeManager, m_client, asset, std::move(neighbors), this);
     connect(viewer, &MediaViewerDialog::copyRequested, this, &LibraryPage::copyAsset);
     connect(viewer, &MediaViewerDialog::downloadRequested, this, &LibraryPage::downloadAsset);
     connect(viewer, &MediaViewerDialog::trashRequested, this, &LibraryPage::trashAsset);
@@ -2638,6 +2647,7 @@ MediaViewerDialog *LibraryPage::openAsset(const ImmichAsset &asset)
     connect(viewer, &MediaViewerDialog::albumRequested, this, &LibraryPage::albumRequested);
     connect(viewer, &MediaViewerDialog::tagRequested, this, &LibraryPage::tagRequested);
     connect(viewer, &MediaViewerDialog::folderRequested, this, &LibraryPage::folderRequested);
+    connect(viewer, &MediaViewerDialog::mapAreaRequested, this, &LibraryPage::mapAreaRequested);
     viewer->show();
     return viewer;
 }

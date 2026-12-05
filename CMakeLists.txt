@@ -22,6 +22,8 @@ set(IMMICH_GITHUB_REPO "hdmain/immich-desktop" CACHE STRING
 # Distribution packages usually manage updates and naming themselves.
 option(IMMICH_ENABLE_UPDATER "Check GitHub for new releases and offer to install them" ON)
 option(IMMICH_ENABLE_JXL "Decode JPEG XL thumbnails/previews with libjxl when available" ON)
+# Maps in the info panel and location picker; needs MapLibre Native Qt (QMapLibre).
+option(IMMICH_ENABLE_MAP "Show maps (requires MapLibre Native Qt)" OFF)
 set(IMMICH_EXECUTABLE_NAME "immich" CACHE STRING "File name of the installed executable")
 set(IMMICH_BUILD_INFO "" CACHE STRING
     "Shown after the version, e.g. the package source or commit (\"AUR\", \"beta 1a2b3c4\")")
@@ -298,6 +300,18 @@ if(WIN32)
 endif()
 
 set_target_properties(immich PROPERTIES OUTPUT_NAME "${IMMICH_EXECUTABLE_NAME}")
+if(IMMICH_ENABLE_MAP)
+    find_package(QMapLibre REQUIRED COMPONENTS Widgets)
+    target_sources(immich_app PRIVATE
+        src/ui/pages/MapPage.cpp
+        src/ui/pages/MapPage.h
+        src/ui/widgets/MapView.cpp
+        src/ui/widgets/MapView.h
+        src/ui/widgets/PhotoMarkers.cpp
+        src/ui/widgets/PhotoMarkers.h)
+    target_link_libraries(immich_app PUBLIC QMapLibre::Widgets)
+    target_compile_definitions(immich_app PUBLIC IMMICH_HAVE_MAP)
+endif()
 if(NOT IMMICH_ENABLE_UPDATER)
     target_compile_definitions(immich_app PUBLIC IMMICH_UPDATER_DISABLED)
 endif()

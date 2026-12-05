@@ -3,6 +3,9 @@
 #include "core/AppSettings.h"
 #include "core/ImmichClient.h"
 #include "ui/widgets/Toast.h"
+#ifdef IMMICH_HAVE_MAP
+#include "ui/widgets/MapView.h"
+#endif
 
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
@@ -46,7 +49,8 @@ QString formatCoordinates(double latitude, double longitude)
 
 } // namespace
 
-LocationDialog::LocationDialog(ImmichClient *client, int photoCount, QWidget *parent)
+LocationDialog::LocationDialog(ImmichClient *client, ThemeManager *themeManager, int photoCount,
+                               QWidget *parent)
     : QDialog(parent)
     , m_client(client)
     , m_search(new QLineEdit(this))
@@ -67,8 +71,19 @@ LocationDialog::LocationDialog(ImmichClient *client, int photoCount, QWidget *pa
     m_results->setMaximumHeight(140);
     layout->addWidget(m_results);
 
-    auto *hint = new QLabel(tr("Search for a place, or paste coordinates (latitude, longitude)."),
-                            this);
+    auto *hint = new QLabel(this);
+#ifdef IMMICH_HAVE_MAP
+    m_map = new MapView(client, themeManager, MapView::Mode::Picker, this);
+    m_map->setMinimumSize(560, 360);
+    m_map->showWorld();
+    layout->addWidget(m_map, 1);
+    connect(m_map, &MapView::clicked, this,
+            [this](double latitude, double longitude) { choose(latitude, longitude, false); });
+    hint->setText(tr("Click the map to place the pin, or search or paste coordinates."));
+#else
+    Q_UNUSED(themeManager);
+    hint->setText(tr("Search for a place, or paste coordinates (latitude, longitude)."));
+#endif
     hint->setProperty("subheading", true);
     hint->setWordWrap(true);
     layout->addWidget(hint);
@@ -87,7 +102,7 @@ LocationDialog::LocationDialog(ImmichClient *client, int photoCount, QWidget *pa
     m_reset->hide();
     connect(m_reset, &QPushButton::clicked, this, [this] {
         if (m_original)
-            choose(m_original->x(), m_original->y());
+            choose(m_original->x(), m_original->y(), true);
     });
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
@@ -101,7 +116,7 @@ LocationDialog::LocationDialog(ImmichClient *client, int photoCount, QWidget *pa
         double longitude = 0;
         if (parseCoordinates(text, &latitude, &longitude)) {
             m_results->hide();
-            choose(latitude, longitude);
+            choose(latitude, longitude, true);
             return;
         }
         if (text.trimmed().size() < 2) {
@@ -125,7 +140,7 @@ LocationDialog::LocationDialog(ImmichClient *client, int photoCount, QWidget *pa
     connect(m_results, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
         const QVariant position = item->data(Qt::UserRole);
         if (position.isValid())
-            choose(position.toPointF().x(), position.toPointF().y());
+            choose(position.toPointF().x(), position.toPointF().y(), true);
     });
     connect(m_results, &QListWidget::itemClicked, m_results, &QListWidget::itemActivated);
     connect(m_coordinates, &QLineEdit::textEdited, this, [this](const QString &text) {
@@ -136,51 +151,55 @@ LocationDialog::LocationDialog(ImmichClient *client, int photoCount, QWidget *pa
             m_hasLocation = true;
             m_latitude = latitude;
             m_longitude = longitude;
+#ifdef IMMICH_HAVE_MAP
+            m_map->setLocation(latitude, longitude, 12.0);
+#endif
         }
         m_save->setEnabled(valid);
     });
 }
 
-void LocationDialog::editLocation(ImmichClient *client, const QStringList &assetIds,
-                                  QWidget *parent)
+void LocationDialog::editLocation(ImmichClient *client, ThemeManager *themeManager,
+                                  const QStringList &assetIds, QWidget *parent)
 {
     if (assetIds.size() != 1) {
-        run(client, assetIds, parent, std::nullopt, false);
+        run(client, themeManager, assetIds, parent, std::nullopt, false);
         return;
     }
-    // Look up where the photo is now, so Reset knows it.
+    // Look up where the photo is now, so the map starts there and Reset knows it.
     auto *guard = new QObject(client);
     const QString id = assetIds.first();
     const QPointer<QWidget> owner = parent;
     connect(client, &ImmichClient::assetDetailsLoaded, guard,
-            [client, guard, id, owner](const ImmichAssetDetails &details) {
+            [client, themeManager, guard, id, owner](const ImmichAssetDetails &details) {
                 if (details.asset.id != id)
                     return;
                 guard->deleteLater();
                 if (owner)
-                    editLocation(client, details, owner);
+                    editLocation(client, themeManager, details, owner);
             });
     connect(client, &ImmichClient::assetDetailsFailed, guard,
-            [client, guard, id, owner](const QString &assetId) {
+            [client, themeManager, guard, id, owner](const QString &assetId) {
                 if (assetId != id)
                     return;
                 guard->deleteLater();
                 if (owner)
-                    run(client, {id}, owner, std::nullopt, false);
+                    run(client, themeManager, {id}, owner, std::nullopt, false);
             });
     client->fetchAssetDetails(id);
 }
 
-void LocationDialog::editLocation(ImmichClient *client, const ImmichAssetDetails &details,
-                                  QWidget *parent)
+void LocationDialog::editLocation(ImmichClient *client, ThemeManager *themeManager,
+                                  const ImmichAssetDetails &details, QWidget *parent)
 {
-    run(client, {details.asset.id}, parent,
+    run(client, themeManager, {details.asset.id}, parent,
         details.hasLocation ? std::optional<QPointF>(QPointF(details.latitude, details.longitude))
                             : std::nullopt,
         true);
 }
 
-void LocationDialog::run(ImmichClient *client, const QStringList &assetIds, QWidget *parent,
+void LocationDialog::run(ImmichClient *client, ThemeManager *themeManager,
+                         const QStringList &assetIds, QWidget *parent,
                          const std::optional<QPointF> &current, bool currentKnown)
 {
     if (assetIds.isEmpty())
@@ -189,9 +208,9 @@ void LocationDialog::run(ImmichClient *client, const QStringList &assetIds, QWid
     const std::optional<QPointF> original =
         single ? AppSettings().loadOriginalLocation(assetIds.first()) : std::nullopt;
 
-    LocationDialog dialog(client, int(assetIds.size()), parent);
+    LocationDialog dialog(client, themeManager, int(assetIds.size()), parent);
     if (current)
-        dialog.choose(current->x(), current->y());
+        dialog.choose(current->x(), current->y(), true);
     if (original)
         dialog.setOriginalLocation(*original);
     if (dialog.exec() != QDialog::Accepted || !dialog.m_hasLocation)
@@ -244,13 +263,21 @@ void LocationDialog::setOriginalLocation(const QPointF &original)
     m_reset->show();
 }
 
-void LocationDialog::choose(double latitude, double longitude)
+void LocationDialog::choose(double latitude, double longitude, bool moveMap)
 {
     m_hasLocation = true;
     m_latitude = latitude;
     m_longitude = longitude;
     m_coordinates->setText(formatCoordinates(latitude, longitude));
     m_save->setEnabled(true);
+#ifdef IMMICH_HAVE_MAP
+    if (moveMap)
+        m_map->setLocation(latitude, longitude, 12.0);
+    else
+        m_map->setMarker(latitude, longitude);
+#else
+    Q_UNUSED(moveMap);
+#endif
 }
 
 void LocationDialog::showPlaces(const QString &name, const QList<ImmichPlaceMatch> &places)

@@ -13,11 +13,15 @@ class QVBoxLayout;
 
 namespace Aurora {
 
+class MapView;
+class PhotoMarkers;
+class ThemeManager;
+
 class AssetInfoPanel final : public QFrame {
     Q_OBJECT
 
 public:
-    explicit AssetInfoPanel(ImmichClient *client, QWidget *parent = nullptr);
+    AssetInfoPanel(ImmichClient *client, ThemeManager *themeManager, QWidget *parent = nullptr);
 
     void setAsset(const ImmichAsset &asset);
 
@@ -29,6 +33,7 @@ signals:
     void albumRequested(const Aurora::ImmichAlbum &album);
     void tagRequested(const Aurora::ImmichTag &tag);
     void folderRequested(const QString &path, const QString &title);
+    void mapPhotosRequested(const QStringList &assetIds, const QString &title, const QString &bbox);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -39,6 +44,7 @@ private:
     void showDetails(const ImmichAssetDetails &details);
     void showAlbums(const QList<ImmichAlbum> &albums);
     void editLocation();
+    MapView *showMap(const ImmichAssetDetails &details, bool editable);
     void clearContent();
     QWidget *addSection(const QString &iconResource, const QString &title,
                         const QList<QWidget *> &lines);
@@ -47,6 +53,7 @@ private:
     QString elided(const QString &text, Qt::TextElideMode mode = Qt::ElideRight) const;
 
     ImmichClient *m_client;
+    ThemeManager *m_themeManager;
     QString m_assetId;
     QString m_requestedAssetId;
     QVBoxLayout *m_content;
@@ -57,6 +64,10 @@ private:
     QHash<QString, QString> m_albumErrors;
     QHash<QString, QLabel *> m_avatars;
     ImmichAssetDetails m_details;
+    MapView *m_map = nullptr; // Kept between photos; only in builds with maps.
+    PhotoMarkers *m_mapMarkers = nullptr;
+    QPushButton *m_mapEdit = nullptr;
+    bool m_mapMarkersStale = true; // Fetch (or take the client's) markers on the next map.
 };
 
 } // namespace Aurora

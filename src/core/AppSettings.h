@@ -20,6 +20,7 @@ struct AppearanceSettings {
     ThemePalette customPalette = ThemePalette::customDefault();
     QString iconPack = QStringLiteral("lucide");
     bool minimalistUi = false;
+    bool themedMaps = true; // Recolour maps from the palette instead of Immich's colours.
 };
 
 struct UpdateSettings {
