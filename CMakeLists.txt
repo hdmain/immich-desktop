@@ -310,9 +310,43 @@ install(FILES LICENSE.txt
 )
 
 if(WIN32)
-    # Deploy Qt (+ MSVC runtime) into the install tree during cpack/install.
-    # Copying only from the build dir is brittle: --compiler-runtime can miss the
-    # CRT there, and WiX then ships an immich.exe that dies with 0xC0000135.
+    # MSVC CRT must ship next to immich.exe. windeployqt --compiler-runtime often
+    # skips these on GitHub Actions, which produced 0xC0000135 on clean PCs.
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+    set(CMAKE_INSTALL_UCRT_LIBRARIES TRUE)
+    include(InstallRequiredSystemLibraries)
+    set(_immich_msvc_runtime_dlls "")
+    foreach(_crt_name IN ITEMS MSVCP140.dll VCRUNTIME140.dll VCRUNTIME140_1.dll)
+        set(_crt_path "")
+        foreach(_candidate IN LISTS CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+            get_filename_component(_candidate_name "${_candidate}" NAME)
+            if(_candidate_name STREQUAL "${_crt_name}")
+                set(_crt_path "${_candidate}")
+                break()
+            endif()
+        endforeach()
+        if(NOT _crt_path)
+            file(GLOB _crt_hits
+                "$ENV{VCToolsRedistDir}/x64/Microsoft.VC*.CRT/${_crt_name}"
+                "C:/Program Files/Microsoft Visual Studio/2022/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT/${_crt_name}"
+                "C:/Program Files (x86)/Microsoft Visual Studio/2022/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT/${_crt_name}"
+            )
+            list(LENGTH _crt_hits _crt_hits_len)
+            if(_crt_hits_len GREATER 0)
+                list(GET _crt_hits 0 _crt_path)
+            endif()
+        endif()
+        if(NOT _crt_path OR NOT EXISTS "${_crt_path}")
+            message(FATAL_ERROR "Could not locate ${_crt_name} for Windows packaging")
+        endif()
+        list(APPEND _immich_msvc_runtime_dlls "${_crt_path}")
+    endforeach()
+    install(FILES ${_immich_msvc_runtime_dlls}
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
+    message(STATUS "Windows MSVC runtime for installers: ${_immich_msvc_runtime_dlls}")
+
+    # Deploy Qt/plugins into the install tree during cpack/install.
     install(CODE "
         set(_immich_exe \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/$<TARGET_FILE_NAME:immich>\")
         if(NOT EXISTS \"\${_immich_exe}\")
@@ -321,7 +355,6 @@ if(WIN32)
         execute_process(
             COMMAND \"${WINDEPLOYQT_EXECUTABLE}\"
                 --no-translations
-                --compiler-runtime
                 \"\${_immich_exe}\"
             RESULT_VARIABLE _windeployqt_result
             OUTPUT_VARIABLE _windeployqt_out
@@ -336,7 +369,7 @@ if(WIN32)
         foreach(_crt IN ITEMS MSVCP140.dll VCRUNTIME140.dll VCRUNTIME140_1.dll)
             if(NOT EXISTS \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/\${_crt}\")
                 message(FATAL_ERROR
-                    \"MSVC runtime \${_crt} missing after windeployqt; installer would fail with 0xC0000135\")
+                    \"MSVC runtime \${_crt} missing from install tree; installer would fail with 0xC0000135\")
             endif()
         endforeach()
     ")
@@ -376,13 +409,6 @@ set(CPACK_PACKAGE_FILE_NAME
 )
 
 if(WIN32)
-    # Bundle the MSVC runtime next to immich.exe. windeployqt --compiler-runtime
-    # alone is not reliable in CI/cpack, and machines without the VC++ redistributable
-    # then fail to start with 0xC0000135 (STATUS_DLL_NOT_FOUND).
-    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    set(CMAKE_INSTALL_UCRT_LIBRARIES TRUE)
-    include(InstallRequiredSystemLibraries)
-
     set(CPACK_GENERATOR "NSIS;WIX")
     set(CPACK_NSIS_DISPLAY_NAME "immich desktop")
     set(CPACK_NSIS_PACKAGE_NAME "immich desktop")
