@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(immich
-    VERSION 0.2.5
+    VERSION 0.2.6
     DESCRIPTION "Modern Qt 6 desktop application foundation"
     LANGUAGES CXX
 )
@@ -372,6 +372,13 @@ set(CPACK_PACKAGE_FILE_NAME
 )
 
 if(WIN32)
+    # Bundle the MSVC runtime next to immich.exe. windeployqt --compiler-runtime
+    # alone is not reliable in CI/cpack, and machines without the VC++ redistributable
+    # then fail to start with 0xC0000135 (STATUS_DLL_NOT_FOUND).
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    set(CMAKE_INSTALL_UCRT_LIBRARIES TRUE)
+    include(InstallRequiredSystemLibraries)
+
     set(CPACK_GENERATOR "NSIS;WIX")
     set(CPACK_NSIS_DISPLAY_NAME "immich desktop")
     set(CPACK_NSIS_PACKAGE_NAME "immich desktop")

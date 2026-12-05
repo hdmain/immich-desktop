@@ -71,6 +71,28 @@ jobs:
           cpack --config build/CPackConfig.cmake -C Release -G WIX -B dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # Catch missing VC++ runtime before shipping (0xC0000135 on clean PCs).
+      - name: Verify MSI ships MSVC runtime DLLs
+        shell: powershell
+        run: |
+          $msi = Get-ChildItem dist -Filter *.msi | Select-Object -First 1
+          if (-not $msi) { throw "No MSI in dist/" }
+          $root = Join-Path $env:RUNNER_TEMP "msi-verify"
+          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          msiexec /a $msi.FullName /qn TARGETDIR=$root
+          if ($LASTEXITCODE -ne 0) { throw "msiexec administrative extract failed: $LASTEXITCODE" }
+          $bin = Get-ChildItem -Recurse $root -Filter immich.exe | Select-Object -First 1
+          if (-not $bin) { throw "immich.exe missing from MSI" }
+          $dir = $bin.DirectoryName
+          foreach ($dll in @('MSVCP140.dll','VCRUNTIME140.dll','VCRUNTIME140_1.dll')) {
+            $path = Join-Path $dir $dll
+            if (-not (Test-Path $path)) {
+              throw "MSI is missing $dll next to immich.exe (would fail with 0xC0000135 on clean Windows)"
+            }
+            Write-Host "OK: $dll"
+          }
+
       - name: Upload Windows installers
         uses: actions/upload-artifact@v4
         with:
