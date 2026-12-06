@@ -573,8 +573,9 @@ jobs:
     name: Publish AUR package
     if: startsWith(github.ref, 'refs/tags/v')
     needs: release
-    # Keep the tagged package run green when AUR SSH/co-maintainer is missing.
-    continue-on-error: true
+    # Soft-fail lives in aur.yml (publish step continue-on-error). Do not set
+    # continue-on-error here — reusable-workflow jobs reject that keyword and
+    # the whole package.yml run fails before any job starts.
     uses: ./.github/workflows/aur.yml
     with:
       version: ${{ github.ref_name }}
