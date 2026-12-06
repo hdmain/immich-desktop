@@ -72,6 +72,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # Catch missing VC++ runtime before shipping (0xC0000135 on clean PCs).
+      # GHA images already have the VC++ redistributable, so launching immich.exe
+      # here would not catch a missing local CRT. Instead: require the CRT files
+      # next to the exe, and assert every MSVC CRT import from Qt/immich resolves
+      # beside the binary (same failure mode winget sees on clean VMs).
       - name: Verify MSI ships MSVC runtime DLLs
         shell: powershell
         run: |
@@ -92,12 +96,85 @@ jobs:
           $dir = $bin.DirectoryName
           Write-Host "Installed bin: $dir"
           Get-ChildItem $dir -Filter *.dll | Select-Object -ExpandProperty Name | Sort-Object
-          foreach ($dll in @('MSVCP140.dll','VCRUNTIME140.dll','VCRUNTIME140_1.dll')) {
+          $required = @(
+            'MSVCP140.dll','MSVCP140_1.dll','MSVCP140_2.dll',
+            'VCRUNTIME140.dll','VCRUNTIME140_1.dll'
+          )
+          foreach ($dll in $required) {
             $path = Join-Path $dir $dll
             if (-not (Test-Path $path)) {
               throw "MSI is missing $dll next to immich.exe (would fail with 0xC0000135 on clean Windows)"
             }
             Write-Host "OK: $dll"
+          }
+
+          function Get-PeImportDllNames([string]$pePath) {
+            $bytes = [IO.File]::ReadAllBytes($pePath)
+            if ($bytes.Length -lt 0x40) { return @() }
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+            if ($peOffset -le 0 -or ($peOffset + 0x88) -ge $bytes.Length) { return @() }
+            if ([BitConverter]::ToUInt32($bytes, $peOffset) -ne 0x4550) { return @() }
+            # PE32+ optional header magic 0x20B; import dir RVA at optional+112.
+            $magic = [BitConverter]::ToUInt16($bytes, $peOffset + 0x18)
+            $importDirOff = if ($magic -eq 0x20B) { $peOffset + 0x18 + 112 } else { $peOffset + 0x18 + 96 }
+            if (($importDirOff + 8) -gt $bytes.Length) { return @() }
+            $importRva = [BitConverter]::ToUInt32($bytes, $importDirOff)
+            if ($importRva -eq 0) { return @() }
+            $numSections = [BitConverter]::ToUInt16($bytes, $peOffset + 6)
+            $optSize = [BitConverter]::ToUInt16($bytes, $peOffset + 20)
+            $sectionStart = $peOffset + 24 + $optSize
+            function RvaToOff([uint32]$rva) {
+              for ($i = 0; $i -lt $numSections; $i++) {
+                $s = $sectionStart + ($i * 40)
+                $virt = [BitConverter]::ToUInt32($bytes, $s + 12)
+                $rawSize = [BitConverter]::ToUInt32($bytes, $s + 16)
+                $rawPtr = [BitConverter]::ToUInt32($bytes, $s + 20)
+                $virtSize = [BitConverter]::ToUInt32($bytes, $s + 8)
+                $span = [Math]::Max($rawSize, $virtSize)
+                if ($rva -ge $virt -and $rva -lt ($virt + $span)) {
+                  return [int]($rawPtr + ($rva - $virt))
+                }
+              }
+              return -1
+            }
+            $names = New-Object System.Collections.Generic.List[string]
+            $desc = RvaToOff $importRva
+            while ($desc -ge 0 -and ($desc + 20) -le $bytes.Length) {
+              $nameRva = [BitConverter]::ToUInt32($bytes, $desc + 12)
+              if ($nameRva -eq 0) { break }
+              $nameOff = RvaToOff $nameRva
+              if ($nameOff -ge 0) {
+                $end = $nameOff
+                while ($end -lt $bytes.Length -and $bytes[$end] -ne 0) { $end++ }
+                $names.Add([Text.Encoding]::ASCII.GetString($bytes, $nameOff, $end - $nameOff))
+              }
+              $desc += 20
+            }
+            return $names
+          }
+
+          $probe = @(
+            (Join-Path $dir 'immich.exe'),
+            (Join-Path $dir 'Qt6Core.dll'),
+            (Join-Path $dir 'Qt6Gui.dll'),
+            (Join-Path $dir 'Qt6Widgets.dll')
+          ) | Where-Object { Test-Path $_ }
+          $crtPattern = '^(MSVCP140.*|VCRUNTIME140.*|CONCRT140)\.dll$'
+          $needed = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase)
+          foreach ($pe in $probe) {
+            foreach ($dep in (Get-PeImportDllNames $pe)) {
+              if ($dep -match $crtPattern) { [void]$needed.Add($dep) }
+            }
+          }
+          if ($needed.Count -eq 0) {
+            throw "No MSVC CRT imports found in Qt/immich; PE parse likely broken"
+          }
+          Write-Host "CRT imports from Qt/immich: $($needed -join ', ')"
+          foreach ($dep in ($needed | Sort-Object)) {
+            if (-not (Test-Path (Join-Path $dir $dep))) {
+              throw "Qt/immich imports $dep but it is not next to immich.exe (0xC0000135 on clean Windows)"
+            }
+            Write-Host "OK import: $dep"
           }
 
       - name: Upload Windows installers
