@@ -64,8 +64,11 @@ jobs:
 
       # Updates the checksum, builds the package and runs its tests in a clean
       # Arch container, then commits PKGBUILD and .SRCINFO to the AUR.
+      # Soft-fail: SSH/co-maintainer gaps must not paint the tagged release red.
       - name: Publish to the AUR
+        id: publish
         if: steps.version.outputs.skip != 'true'
+        continue-on-error: true
         uses: KSXGitHub/github-actions-deploy-aur@084b0d9b15415bf9cdb65d44dad1efe37a354050 # v4.2.0
         with:
           pkgname: immich-desktop
@@ -77,3 +80,8 @@ jobs:
           commit_email: ${{ vars.AUR_COMMIT_EMAIL || '41898282+github-actions[bot]@users.noreply.github.com' }}
           commit_message: "chore: bump to v${{ steps.version.outputs.version }}-${{ steps.version.outputs.pkgrel }}"
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+
+      - name: Note AUR publish status
+        if: steps.version.outputs.skip != 'true' && steps.publish.outcome == 'failure'
+        run: |
+          echo "::warning::AUR publish did not succeed (often SSH key / co-maintainer). GitHub release assets are unaffected; fix AUR access and re-run this workflow."

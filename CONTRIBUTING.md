@@ -61,6 +61,8 @@ Required setup (one-time):
    (or the current release).
 
 Without `AUR_SSH_PRIVATE_KEY`, the job skips with a notice and the AUR stays unchanged.
+If publish fails (for example SSH / co-maintainer access), the step warns and the tagged
+release workflow still finishes green — re-run **Publish AUR package** after fixing access.
 
 ## License
 
