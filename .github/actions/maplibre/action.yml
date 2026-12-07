@@ -1,0 +1,46 @@
+name: MapLibre Native Qt
+description: >-
+  MapLibre Native Qt for builds with maps (IMMICH_ENABLE_MAP). Built once per
+  MapLibre version, Qt version and runner, then restored from the cache.
+
+inputs:
+  qt:
+    description: Qt version it's built against (part of the cache key)
+    required: true
+  version:
+    description: MapLibre Native Qt release
+    default: "3.0.0"
+
+outputs:
+  prefix:
+    description: Where it's installed, for CMAKE_PREFIX_PATH
+    value: ${{ steps.paths.outputs.prefix }}
+
+runs:
+  using: composite
+  steps:
+    - name: Pick install path
+      id: paths
+      shell: bash
+      # Inside the checkout, so the Snap build (destructive mode) sees it too.
+      run: echo "prefix=$GITHUB_WORKSPACE/.maplibre" >> "$GITHUB_OUTPUT"
+
+    - name: Restore MapLibre
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.paths.outputs.prefix }}
+        key: maplibre-native-qt-${{ inputs.version }}-${{ runner.os }}-${{ runner.arch }}-qt${{ inputs.qt }}-${{ hashFiles('.github/actions/maplibre/build.sh') }}
+
+    # The Snap job doesn't install these itself (snapcraft does, later).
+    - name: Install build dependencies (not cached yet)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y cmake ninja-build libgl1-mesa-dev qt6-base-dev libqt6opengl6-dev
+
+    - name: Build MapLibre (not cached yet)
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/build.sh" "${{ inputs.version }}" "${{ steps.paths.outputs.prefix }}"'

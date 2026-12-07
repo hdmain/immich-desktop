@@ -7,7 +7,7 @@ pkgdesc="Unofficial native Qt desktop client for Immich"
 arch=('x86_64')
 url="https://github.com/hdmain/immich-desktop"
 license=('MIT')
-depends=('hicolor-icon-theme' 'libjxl' 'qt6-imageformats' 'qt6-multimedia' 'qt6-svg')
+depends=('hicolor-icon-theme' 'libjxl' 'maplibre-native-qt' 'qt6-imageformats' 'qt6-multimedia' 'qt6-svg')
 makedepends=('cmake' 'ninja' 'pkgconf' 'qt6-tools')
 checkdepends=('python')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
@@ -18,6 +18,7 @@ build() {
     -DCMAKE_BUILD_TYPE=None \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DIMMICH_ENABLE_UPDATER=OFF \
+    -DIMMICH_ENABLE_MAP=ON \
     -DIMMICH_EXECUTABLE_NAME=immich-desktop \
     -DIMMICH_BUILD_INFO=AUR
   cmake --build build

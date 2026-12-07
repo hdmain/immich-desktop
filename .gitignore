@@ -1,5 +1,7 @@
 # Build outputs
 /build*/
+# MapLibre Native Qt built by .github/actions/maplibre/build.sh
+/.maplibre/
 /AppDir/
 /dist/
 /dist-snap*/
