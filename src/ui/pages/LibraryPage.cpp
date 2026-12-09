@@ -2455,6 +2455,9 @@ void LibraryPage::layoutTimeline()
         }
     }
 
+    // firstDirty == cached section count means only brand-new days were appended.
+    // Using tops.at(firstDirty) there was out of range and placed new rows at a
+    // garbage Y, stacking headers/photos on top of older content (see screenshot).
     const bool appendOnly = cacheValid && firstDirty > 0;
     QScrollBar *scrollBar = m_scrollArea->verticalScrollBar();
     const int scrollBefore = scrollBar->value();
@@ -2480,9 +2483,10 @@ void LibraryPage::layoutTimeline()
 
     const qreal minRowHeight = GridZoom::minRowHeight(m_tileSize);
     const qreal maxRowHeight = GridZoom::maxRowHeight(m_tileSize);
-    int y = appendOnly ? m_sectionLayoutTops.at(firstDirty) : 8;
-
+    int y = 8;
     if (appendOnly) {
+        y = firstDirty < m_sectionLayoutTops.size() ? m_sectionLayoutTops.at(firstDirty)
+                                                    : m_layoutContentBottom;
         m_sectionLayoutTops.resize(firstDirty);
         m_sectionLayoutTileCounts.resize(firstDirty);
     } else {
