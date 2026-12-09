@@ -95,7 +95,7 @@ MainWindow::MainWindow(ThemeManager *themeManager, UpdateManager *updateManager,
     , m_pages(new AnimatedStackedWidget(this))
     , m_settingsPage(
           new SettingsPage(themeManager, updateManager, immichClient, folderSync, this))
-    , m_sidebar(new Sidebar(themeManager, this))
+    , m_sidebar(new Sidebar(themeManager, immichClient, this))
     , m_themeManager(themeManager)
     , m_updateManager(updateManager)
     , m_immichClient(immichClient)

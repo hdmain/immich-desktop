@@ -15,13 +15,15 @@ namespace Aurora {
 
 class AnimatedButton;
 class BrowseTree;
+class ImmichClient;
 class ThemeManager;
 
 class Sidebar final : public QWidget {
     Q_OBJECT
 
 public:
-    explicit Sidebar(ThemeManager *themeManager, QWidget *parent = nullptr);
+    explicit Sidebar(ThemeManager *themeManager, ImmichClient *immichClient,
+                     QWidget *parent = nullptr);
     void setCurrentPage(int index);
     void setActiveSection(BrowseSection section, const QString &itemValue = {});
     void toggleCollapsed();
@@ -47,12 +49,15 @@ private:
     void refreshLayout(bool animate);
     void updateTreeVisibility();
     void expandSection(BrowseSection section);
+    void refreshServerStatus();
 
     ThemeManager *m_themeManager;
+    ImmichClient *m_immichClient;
     QLabel *m_navigationLabel;
     QVBoxLayout *m_navigationLayout;
     QButtonGroup *m_navigationGroup;
     bool m_settingsMode = false;
+    QLabel *m_serverStatus;
     QLabel *m_version;
     AnimatedButton *m_toggleButton;
     QVariantAnimation *m_widthAnimation;

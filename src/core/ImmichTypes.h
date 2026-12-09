@@ -115,6 +115,18 @@ struct ImmichExploreData {
     QList<ImmichAsset> recentAssets;
 };
 
+// From GET /server/storage — Immich's human-readable strings match the web UI.
+struct ImmichServerStorage {
+    QString diskSize;
+    QString diskUse;
+    QString diskAvailable;
+    qint64 diskSizeRaw = 0;
+    qint64 diskUseRaw = 0;
+    qint64 diskAvailableRaw = 0;
+    double diskUsagePercentage = 0.0;
+    bool valid = false;
+};
+
 // How a photo grid is ordered. Which fields a view offers depends on the view
 // and the server: date added needs Immich 3.0, size and rating 3.2.
 struct AssetSort {

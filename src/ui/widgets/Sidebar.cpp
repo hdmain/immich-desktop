@@ -2,6 +2,7 @@
 
 #include "AppVersion.h"
 #include "core/AppSettings.h"
+#include "core/ImmichClient.h"
 #include "core/ThemeManager.h"
 #include "ui/widgets/AnimatedButton.h"
 #include "ui/widgets/BrowseTree.h"
@@ -13,6 +14,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QVariantAnimation>
+#include <QVersionNumber>
 
 namespace Aurora {
 namespace {
@@ -27,12 +29,14 @@ int sectionId(BrowseSection section)
 
 } // namespace
 
-Sidebar::Sidebar(ThemeManager *themeManager, QWidget *parent)
+Sidebar::Sidebar(ThemeManager *themeManager, ImmichClient *immichClient, QWidget *parent)
     : QWidget(parent)
     , m_themeManager(themeManager)
+    , m_immichClient(immichClient)
     , m_navigationLabel(new QLabel(this))
     , m_navigationLayout(new QVBoxLayout)
     , m_navigationGroup(nullptr)
+    , m_serverStatus(new QLabel(this))
     , m_version(new QLabel(this))
     , m_toggleButton(new AnimatedButton(tr("Collapse"), QStringLiteral(":/icons/panel-left-close.svg"),
                                         themeManager, this))
@@ -86,6 +90,14 @@ Sidebar::Sidebar(ThemeManager *themeManager, QWidget *parent)
     layout->addWidget(scroll, 1);
     showMainNavigation();
 
+    m_serverStatus->setObjectName(QStringLiteral("sidebarServerStatus"));
+    m_serverStatus->setProperty("subheading", true);
+    m_serverStatus->setAlignment(Qt::AlignCenter);
+    m_serverStatus->setWordWrap(true);
+    m_serverStatus->setContentsMargins(0, 2, 0, 4);
+    m_serverStatus->hide();
+    layout->addWidget(m_serverStatus);
+
     m_toggleButton->setCheckable(false);
     connect(m_toggleButton, &QPushButton::clicked, this, &Sidebar::toggleCollapsed);
     layout->addWidget(m_toggleButton);
@@ -104,6 +116,16 @@ Sidebar::Sidebar(ThemeManager *themeManager, QWidget *parent)
             [this](const QVariant &width) { setFixedWidth(width.toInt()); });
     connect(m_themeManager, &ThemeManager::appearanceChanged, this,
             [this] { refreshLayout(false); });
+    if (m_immichClient) {
+        connect(m_immichClient, &ImmichClient::serverVersionChanged, this,
+                &Sidebar::refreshServerStatus);
+        connect(m_immichClient, &ImmichClient::serverStorageChanged, this,
+                &Sidebar::refreshServerStatus);
+        connect(m_immichClient, &ImmichClient::configurationChanged, this,
+                &Sidebar::refreshServerStatus);
+        connect(m_immichClient, &ImmichClient::onlineChanged, this, &Sidebar::refreshServerStatus);
+    }
+    refreshServerStatus();
     refreshLayout(false);
 }
 
@@ -166,6 +188,7 @@ void Sidebar::refreshLayout(bool animate)
             label->setVisible(!collapsed);
     }
     m_version->setVisible(!collapsed);
+    refreshServerStatus();
     m_toggleButton->setVisible(!minimal);
     m_toggleButton->setText(collapsed ? tr("Expand") : tr("Collapse"));
     m_toggleButton->setToolTip(collapsed ? tr("Expand sidebar (F9)")
@@ -212,6 +235,34 @@ void Sidebar::setActiveSection(BrowseSection section, const QString &itemValue)
         it.value()->selectValue(it.key() == section ? itemValue : QString());
     if (auto *button = m_navigationGroup->button(sectionId(section)))
         button->setChecked(true);
+}
+
+void Sidebar::refreshServerStatus()
+{
+    const bool collapsed = m_themeManager->minimalistUi() || isCollapsed();
+    if (!m_immichClient || !m_immichClient->isConfigured() || collapsed) {
+        m_serverStatus->hide();
+        m_serverStatus->clear();
+        return;
+    }
+
+    QStringList lines;
+    const QVersionNumber version = m_immichClient->serverVersion();
+    if (!version.isNull())
+        lines << tr("Immich v%1").arg(version.toString());
+
+    const ImmichServerStorage storage = m_immichClient->serverStorage();
+    if (storage.valid)
+        lines << tr("%1 used of %2").arg(storage.diskUse, storage.diskSize);
+
+    if (lines.isEmpty()) {
+        m_serverStatus->hide();
+        m_serverStatus->clear();
+        return;
+    }
+
+    m_serverStatus->setText(lines.join(QLatin1Char('\n')));
+    m_serverStatus->show();
 }
 
 void Sidebar::expandSection(BrowseSection section)

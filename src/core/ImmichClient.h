@@ -50,6 +50,8 @@ public:
     bool isOnline() const;
     // False until the server's version is known.
     bool serverAtLeast(int major, int minor) const;
+    QVersionNumber serverVersion() const { return m_serverVersion; }
+    ImmichServerStorage serverStorage() const { return m_serverStorage; }
     bool isOffline() const { return !isOnline(); }
 
     void testConnection();
@@ -152,6 +154,7 @@ public slots:
 signals:
     void configurationChanged(bool configured);
     void serverVersionChanged();
+    void serverStorageChanged();
     void mapStyleChanged();
     void recentlyViewedChanged();
     void randomAssetsLoaded(const QString &kind, const QString &value,
@@ -233,6 +236,7 @@ signals:
 
 private:
     void loadServerVersion();
+    void loadServerStorage();
     void loadServerConfig();
     static QString normalizeServerUrl(QString url);
     static QUrl apiUrlForBase(const QString &serverUrl, const QString &path);
@@ -325,6 +329,7 @@ private:
     bool m_pollInFlight = false;
     quint64 m_searchGeneration = 0;
     QVersionNumber m_serverVersion;
+    ImmichServerStorage m_serverStorage;
     QString m_mapLightStyleUrl;
     QList<ImmichMapMarker> m_mapMarkers;
     bool m_mapMarkersFresh = false;

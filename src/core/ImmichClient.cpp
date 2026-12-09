@@ -428,6 +428,7 @@ ImmichClient::ImmichClient(QObject *parent)
         QTimer::singleShot(0, this, &ImmichClient::probeReachability);
         QTimer::singleShot(2000, this, &ImmichClient::processUploadQueue);
         QTimer::singleShot(0, this, &ImmichClient::loadServerVersion);
+        QTimer::singleShot(0, this, &ImmichClient::loadServerStorage);
 #ifdef IMMICH_HAVE_MAP
         QTimer::singleShot(0, this, &ImmichClient::loadServerConfig); // Map styles.
 #endif
@@ -458,6 +459,40 @@ void ImmichClient::loadServerVersion()
         if (version != m_serverVersion) {
             m_serverVersion = version;
             emit serverVersionChanged();
+        }
+    });
+}
+
+void ImmichClient::loadServerStorage()
+{
+    if (!isConfigured())
+        return;
+    QNetworkRequest request = authenticatedRequest(apiUrl(QStringLiteral("/server/storage")));
+    request.setRawHeader("Accept", "application/json");
+    auto *reply = m_network->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError)
+            return;
+        const QJsonObject object = QJsonDocument::fromJson(reply->readAll()).object();
+        ImmichServerStorage storage;
+        storage.diskSize = object.value(QStringLiteral("diskSize")).toString();
+        storage.diskUse = object.value(QStringLiteral("diskUse")).toString();
+        storage.diskAvailable = object.value(QStringLiteral("diskAvailable")).toString();
+        storage.diskSizeRaw = static_cast<qint64>(object.value(QStringLiteral("diskSizeRaw")).toDouble());
+        storage.diskUseRaw = static_cast<qint64>(object.value(QStringLiteral("diskUseRaw")).toDouble());
+        storage.diskAvailableRaw =
+            static_cast<qint64>(object.value(QStringLiteral("diskAvailableRaw")).toDouble());
+        storage.diskUsagePercentage = object.value(QStringLiteral("diskUsagePercentage")).toDouble();
+        storage.valid = !storage.diskSize.isEmpty() && !storage.diskUse.isEmpty();
+        if (!storage.valid)
+            return;
+        if (storage.diskSize != m_serverStorage.diskSize || storage.diskUse != m_serverStorage.diskUse ||
+            storage.diskAvailable != m_serverStorage.diskAvailable ||
+            storage.diskUsagePercentage != m_serverStorage.diskUsagePercentage ||
+            !m_serverStorage.valid) {
+            m_serverStorage = storage;
+            emit serverStorageChanged();
         }
     });
 }
@@ -594,6 +629,8 @@ void ImmichClient::setOnline(bool online)
         processUploadQueue();
         if (m_serverVersion.isNull())
             loadServerVersion();
+        if (!m_serverStorage.valid)
+            loadServerStorage();
     }
 }
 
@@ -691,12 +728,15 @@ void ImmichClient::setConnection(const ImmichConnectionSettings &connection, boo
         cancelThumbnailPrefetch();
         m_currentUserId.clear();
         m_serverVersion = {};
+        m_serverStorage = {};
         m_rememberViewed = AppSettings().loadTimeline().rememberViewed;
         releaseMemoryCaches();
         if (m_streamServer)
             ensureStreamServer();
         emit configurationChanged(isConfigured());
+        emit serverStorageChanged();
         loadServerVersion();
+        loadServerStorage();
     }
 }
 
