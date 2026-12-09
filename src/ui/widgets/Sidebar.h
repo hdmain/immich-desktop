@@ -52,6 +52,7 @@ private:
     void updateTreeVisibility();
     void expandSection(BrowseSection section);
     void refreshServerStatus();
+    void animateDiskBarTo(int permille, bool fromEmpty);
 
     ThemeManager *m_themeManager;
     ImmichClient *m_immichClient;
@@ -66,6 +67,8 @@ private:
     QLabel *m_version;
     AnimatedButton *m_toggleButton;
     QVariantAnimation *m_widthAnimation;
+    QVariantAnimation *m_diskBarAnimation;
+    int m_diskBarTarget = 0;
     bool m_collapsed = false;
     bool m_narrow = false;
     bool m_expandedWhileNarrow = false;

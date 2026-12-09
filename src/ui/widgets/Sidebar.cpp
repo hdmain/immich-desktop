@@ -7,6 +7,7 @@
 #include "ui/widgets/AnimatedButton.h"
 #include "ui/widgets/BrowseTree.h"
 
+#include <QAbstractAnimation>
 #include <QButtonGroup>
 #include <QEasingCurve>
 #include <QFrame>
@@ -46,6 +47,7 @@ Sidebar::Sidebar(ThemeManager *themeManager, ImmichClient *immichClient, QWidget
     , m_toggleButton(new AnimatedButton(tr("Collapse"), QStringLiteral(":/icons/panel-left-close.svg"),
                                         themeManager, this))
     , m_widthAnimation(new QVariantAnimation(this))
+    , m_diskBarAnimation(new QVariantAnimation(this))
     , m_collapsed(AppSettings().loadWindow().sidebarCollapsed)
 {
     setObjectName(QStringLiteral("sidebar"));
@@ -132,6 +134,9 @@ Sidebar::Sidebar(ThemeManager *themeManager, ImmichClient *immichClient, QWidget
     m_widthAnimation->setEasingCurve(QEasingCurve::OutCubic);
     connect(m_widthAnimation, &QVariantAnimation::valueChanged, this,
             [this](const QVariant &width) { setFixedWidth(width.toInt()); });
+    m_diskBarAnimation->setEasingCurve(QEasingCurve::OutCubic);
+    connect(m_diskBarAnimation, &QVariantAnimation::valueChanged, this,
+            [this](const QVariant &value) { m_serverDiskBar->setValue(value.toInt()); });
     connect(m_themeManager, &ThemeManager::appearanceChanged, this,
             [this] { refreshLayout(false); });
     if (m_immichClient) {
@@ -255,10 +260,30 @@ void Sidebar::setActiveSection(BrowseSection section, const QString &itemValue)
         button->setChecked(true);
 }
 
+void Sidebar::animateDiskBarTo(int permille, bool fromEmpty)
+{
+    if (m_diskBarTarget == permille && m_diskBarAnimation->state() == QAbstractAnimation::Running)
+        return;
+    m_diskBarTarget = permille;
+    m_diskBarAnimation->stop();
+    const int start = fromEmpty ? 0 : m_serverDiskBar->value();
+    if (start == permille) {
+        m_serverDiskBar->setValue(permille);
+        return;
+    }
+    m_diskBarAnimation->setDuration(fromEmpty ? 720 : 280);
+    m_diskBarAnimation->setStartValue(start);
+    m_diskBarAnimation->setEndValue(permille);
+    m_diskBarAnimation->start();
+}
+
 void Sidebar::refreshServerStatus()
 {
     const bool collapsed = m_themeManager->minimalistUi() || isCollapsed();
     if (!m_immichClient || !m_immichClient->isConfigured() || collapsed) {
+        m_diskBarAnimation->stop();
+        m_serverDiskBar->setValue(0);
+        m_diskBarTarget = 0;
         m_serverCard->hide();
         return;
     }
@@ -266,6 +291,9 @@ void Sidebar::refreshServerStatus()
     const QVersionNumber version = m_immichClient->serverVersion();
     const ImmichServerStorage storage = m_immichClient->serverStorage();
     if (version.isNull() && !storage.valid) {
+        m_diskBarAnimation->stop();
+        m_serverDiskBar->setValue(0);
+        m_diskBarTarget = 0;
         m_serverCard->hide();
         return;
     }
@@ -279,11 +307,15 @@ void Sidebar::refreshServerStatus()
 
     if (storage.valid) {
         const int permille = qBound(0, qRound(storage.diskUsagePercentage * 10.0), 1000);
-        m_serverDiskBar->setValue(permille);
+        const bool firstFill = !m_serverDiskBar->isVisible() || m_serverDiskBar->value() == 0;
         m_serverDiskLabel->setText(tr("%1 / %2").arg(storage.diskUse, storage.diskSize));
         m_serverDiskBar->show();
         m_serverDiskLabel->show();
+        animateDiskBarTo(permille, firstFill);
     } else {
+        m_diskBarAnimation->stop();
+        m_serverDiskBar->setValue(0);
+        m_diskBarTarget = 0;
         m_serverDiskBar->hide();
         m_serverDiskLabel->hide();
     }
