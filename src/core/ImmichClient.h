@@ -311,6 +311,7 @@ private:
     // hundreds of timeline months made Library loading quadratic.
     QTimer *m_cacheFlushTimer;
     QList<ImmichAsset> m_pendingCacheAssets;
+    bool m_cacheFlushBusy = false;
     QHash<QString, int> m_pendingImages; // Key -> priority of the queued job.
     int m_imageRequestSerial = 0; // Later server fetches run first.
     QSet<QString> m_pendingPersonImages;

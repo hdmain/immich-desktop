@@ -951,7 +951,8 @@ void LibraryPage::flushReadyTimelineBuckets()
     if (!appended)
         return;
     updateEmptyState();
-    layoutTimeline();
+    // Debounce: several months can finish while scrolling; one coalesced layout
+    // avoids a multi-hundred-ms freeze on the UI thread per bucket.
     scheduleLayout();
     if (m_pendingScrollToDate.isValid())
         QTimer::singleShot(60, this, &LibraryPage::scrollToPendingDate);
@@ -1601,6 +1602,9 @@ void LibraryPage::appendAssetsToTimeline(const QList<ImmichAsset> &assets)
         m_assets.append(asset);
         DaySection *section = sectionForDate(sectionDate(asset));
         auto *tile = new MediaTile(asset, m_timelineHost);
+        // Stay hidden until updateVisibleMedia shows near-viewport tiles; creating
+        // hundreds of visible widgets mid-scroll stalls on style polish.
+        tile->hide();
         if (!asset.isLocalPending())
             tile->setHoverPreview(m_videoHoverPreview);
         section->tiles.append(tile);
@@ -2500,9 +2504,14 @@ void LibraryPage::updateVisibleMedia()
 
     // Showing a tile for the first time is costly (style polish), so only tiles
     // near the viewport are shown; a 700-photo month would otherwise stall the UI.
+    // Only toggle when the state changes — setVisible on every tile every scroll
+    // tick was itself a hitch once the timeline grew large.
     for (MediaTile *tile : std::as_const(m_tilesById)) {
-        if (tile)
-            tile->setVisible(keepRect.intersects(tile->geometry()));
+        if (!tile)
+            continue;
+        const bool wantVisible = keepRect.intersects(tile->geometry());
+        if (tile->isVisible() != wantVisible)
+            tile->setVisible(wantVisible);
     }
 
     // Local Folder Sync files load from disk here; the rest go to the

@@ -631,7 +631,27 @@ void ImmichClient::flushLibraryCache()
     m_cacheFlushTimer->stop();
     if (m_pendingCacheAssets.isEmpty())
         return;
-    m_offlineStore.mergeLibrary(m_connection.serverUrl, std::exchange(m_pendingCacheAssets, {}));
+    if (m_cacheFlushBusy) {
+        // Another merge is still writing; retry after it finishes.
+        m_cacheFlushTimer->start();
+        return;
+    }
+    m_cacheFlushBusy = true;
+    const QString serverUrl = m_connection.serverUrl;
+    const QList<ImmichAsset> assets = std::exchange(m_pendingCacheAssets, {});
+    // Rewriting the offline library JSON on the UI thread froze scrolling when
+    // months were still arriving; do it on the image worker pool instead.
+    m_imagePool.start([this, serverUrl, assets] {
+        m_offlineStore.mergeLibrary(serverUrl, assets);
+        QMetaObject::invokeMethod(
+            this,
+            [this] {
+                m_cacheFlushBusy = false;
+                if (!m_pendingCacheAssets.isEmpty())
+                    m_cacheFlushTimer->start();
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void ImmichClient::setConnection(const ImmichConnectionSettings &connection, bool persist)
@@ -1032,10 +1052,19 @@ void ImmichClient::loadTimelineBucket(const QDate &month, const AssetSort &sort)
             reply->deleteLater();
             return;
         }
-        const QList<ImmichAsset> assets = assetsFromBucketBody(body);
-        queueLibraryCache(assets);
-        emit timelineBucketLoaded(month, assets, sort);
         reply->deleteLater();
+        // Parse JSON off the UI thread — month buckets can be large and used to
+        // hitch the gallery while scrolling triggered load-more.
+        m_imagePool.start([this, body, month, sort] {
+            const QList<ImmichAsset> assets = assetsFromBucketBody(body);
+            QMetaObject::invokeMethod(
+                this,
+                [this, month, assets, sort] {
+                    queueLibraryCache(assets);
+                    emit timelineBucketLoaded(month, assets, sort);
+                },
+                Qt::QueuedConnection);
+        });
     });
 }
 

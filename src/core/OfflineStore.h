@@ -4,6 +4,7 @@
 
 #include <QHash>
 #include <QList>
+#include <QMutex>
 #include <QString>
 
 namespace Aurora {
@@ -44,6 +45,7 @@ private:
     static QString serverKey(const QString &serverUrl);
 
     QString m_directory;
+    mutable QMutex m_libraryMutex; // merge/save/load of the offline library file.
 };
 
 } // namespace Aurora

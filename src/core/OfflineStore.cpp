@@ -183,14 +183,26 @@ void OfflineStore::saveLibrary(const QString &serverUrl, const QList<ImmichAsset
     root.insert(QStringLiteral("savedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
     root.insert(QStringLiteral("query"), query);
     root.insert(QStringLiteral("assets"), items);
+    const QMutexLocker lock(&m_libraryMutex);
     writeJsonFile(libraryPath(serverUrl), root);
 }
 
 void OfflineStore::mergeLibrary(const QString &serverUrl, const QList<ImmichAsset> &assets)
 {
+    const QMutexLocker lock(&m_libraryMutex);
     QList<ImmichAsset> existing;
     QString query;
-    loadLibrary(serverUrl, &existing, &query);
+    const QJsonObject root = readJsonFile(libraryPath(serverUrl));
+    if (!root.isEmpty()) {
+        query = root.value(QStringLiteral("query")).toString();
+        const QJsonArray items = root.value(QStringLiteral("assets")).toArray();
+        existing.reserve(items.size() + assets.size());
+        for (const QJsonValue &value : items) {
+            ImmichAsset asset = assetFromJson(value.toObject());
+            if (!asset.id.isEmpty())
+                existing.append(asset);
+        }
+    }
     QHash<QString, int> indexById;
     indexById.reserve(existing.size() + assets.size());
     for (int i = 0; i < existing.size(); ++i)
@@ -206,7 +218,16 @@ void OfflineStore::mergeLibrary(const QString &serverUrl, const QList<ImmichAsse
             existing.append(asset);
         }
     }
-    saveLibrary(serverUrl, existing, query);
+
+    QJsonArray items;
+    for (const ImmichAsset &asset : existing)
+        items.append(assetToJson(asset));
+    QJsonObject out;
+    out.insert(QStringLiteral("serverUrl"), serverUrl);
+    out.insert(QStringLiteral("savedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    out.insert(QStringLiteral("query"), query);
+    out.insert(QStringLiteral("assets"), items);
+    writeJsonFile(libraryPath(serverUrl), out);
 }
 
 bool OfflineStore::loadLibrary(const QString &serverUrl, QList<ImmichAsset> *assets,
@@ -214,6 +235,7 @@ bool OfflineStore::loadLibrary(const QString &serverUrl, QList<ImmichAsset> *ass
 {
     if (!assets || serverUrl.isEmpty())
         return false;
+    const QMutexLocker lock(&m_libraryMutex);
     const QJsonObject root = readJsonFile(libraryPath(serverUrl));
     if (root.isEmpty())
         return false;
