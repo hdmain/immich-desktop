@@ -337,11 +337,12 @@ install(FILES LICENSE.txt
     DESTINATION ${CMAKE_INSTALL_DOCDIR}
 )
 
-if(WIN32)
+if(WIN32 AND MSVC)
     # MSVC CRT must ship next to immich.exe. windeployqt --compiler-runtime often
     # skips these on GitHub Actions; a partial list also missed MSVCP140_1/2 which
     # Qt6Core/Qt6Gui import (0xC0000135 on clean PCs without the VC++ redistributable).
     # Ship the whole x64 Microsoft.VC*.CRT folder so transitive CRT deps stay covered.
+    # MinGW/local kits (run.ps1) do not use this CRT — skip rather than fail configure.
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
     set(CMAKE_INSTALL_UCRT_LIBRARIES TRUE)
     include(InstallRequiredSystemLibraries)
@@ -410,6 +411,8 @@ if(WIN32)
             endif()
         endforeach()
     ")
+elseif(WIN32)
+    message(STATUS "Skipping MSVC CRT packaging (not an MSVC toolchain)")
 endif()
 
 if(UNIX AND NOT APPLE)
