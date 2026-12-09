@@ -473,6 +473,20 @@ void MapView::setIcon(const QString &name, const QImage &image)
 
 void MapView::setSymbols(const QList<Symbol> &symbols)
 {
+    if (symbols.size() == m_symbols.size()) {
+        bool same = true;
+        for (int i = 0; i < symbols.size(); ++i) {
+            const Symbol &a = symbols.at(i);
+            const Symbol &b = m_symbols.at(i);
+            if (a.icon != b.icon || !qFuzzyCompare(a.latitude + 1.0, b.latitude + 1.0)
+                || !qFuzzyCompare(a.longitude + 1.0, b.longitude + 1.0)) {
+                same = false;
+                break;
+            }
+        }
+        if (same)
+            return;
+    }
     m_symbols = symbols;
     applySymbols();
 }

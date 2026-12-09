@@ -2,6 +2,7 @@
 
 #include <QFile>
 #include <QApplication>
+#include <QCache>
 #include <QPainterPath>
 #include <QPushButton>
 #include <QStyle>
@@ -12,6 +13,8 @@ namespace Aurora {
 namespace {
 QString activeIconPack = QStringLiteral("lucide");
 bool minimalistUi = false;
+// paintEvent paths (MediaTile) used to re-read/rasterize SVGs every frame while scrolling.
+QCache<QString, QPixmap> svgIconCache(256);
 
 void refreshActionButton(QPushButton *button)
 {
@@ -45,6 +48,7 @@ void setIconAppearance(const QString &pack, bool minimalist)
 {
     activeIconPack = pack;
     minimalistUi = minimalist;
+    svgIconCache.clear();
     for (auto *widget : QApplication::allWidgets()) {
         if (auto *button = qobject_cast<QPushButton *>(widget); button && button->property("actionIcon").isValid())
             refreshActionButton(button);
@@ -72,6 +76,15 @@ void setActionButtonLabel(QPushButton *button, const QString &label)
 QPixmap renderSvgIcon(const QString &resourcePath, const QColor &color,
                       const QSize &size, qreal devicePixelRatio)
 {
+    const QString cacheKey =
+        QStringLiteral("%1|%2|%3|%4x%5|%6")
+            .arg(activeIconPack, resourcePath, color.name(QColor::HexArgb))
+            .arg(size.width())
+            .arg(size.height())
+            .arg(devicePixelRatio, 0, 'f', 3);
+    if (const QPixmap *cached = svgIconCache.object(cacheKey))
+        return *cached;
+
     QString resolved = resourcePath;
     if (activeIconPack != QStringLiteral("lucide") && resourcePath.startsWith(QStringLiteral(":/icons/"))) {
         const QString alternative = QStringLiteral(":/icons/%1/%2").arg(activeIconPack, resourcePath.mid(8));
@@ -95,6 +108,7 @@ QPixmap renderSvgIcon(const QString &resourcePath, const QColor &color,
 
     QPainter painter(&pixmap);
     renderer.render(&painter, QRectF(QPointF(0, 0), QSizeF(size)));
+    svgIconCache.insert(cacheKey, new QPixmap(pixmap));
     return pixmap;
 }
 

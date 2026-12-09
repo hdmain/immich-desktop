@@ -57,6 +57,7 @@ private:
     };
 
     void regroup();
+    void scheduleRegroup(); // Debounce pan/zoom; data changes still call regroup() now.
     const Placed *placedAt(double latitude, double longitude) const;
     bool zoomTo(double latitude, double longitude);
     Group describe(const Placed &placed) const;
@@ -75,6 +76,7 @@ private:
     QHash<QString, QPixmap> m_thumbnails;
     QSet<QString> m_requestedThumbnails;
     QTimer m_thumbnailTimer; // Redraws once a batch of thumbnails has arrived.
+    QTimer m_regroupTimer;   // Coalesces MapView::viewChanged during pan/zoom.
 };
 
 } // namespace Aurora

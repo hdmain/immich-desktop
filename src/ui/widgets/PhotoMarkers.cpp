@@ -109,7 +109,9 @@ PhotoMarkers::PhotoMarkers(MapView *map, ImmichClient *client, ThemeManager *the
     , m_client(client)
     , m_themeManager(themeManager)
 {
-    connect(m_map, &MapView::viewChanged, this, &PhotoMarkers::regroup);
+    // Pan/zoom fires viewChanged very often; regrouping every frame rebuilds every
+    // MapLibre annotation and freezes the UI on large libraries.
+    connect(m_map, &MapView::viewChanged, this, &PhotoMarkers::scheduleRegroup);
     connect(m_map, &MapView::clicked, this, [this](double latitude, double longitude) {
         const Placed *placed = placedAt(latitude, longitude);
         // The hidden photo alone is already where you are.
@@ -123,6 +125,9 @@ PhotoMarkers::PhotoMarkers(MapView *map, ImmichClient *client, ThemeManager *the
     m_thumbnailTimer.setSingleShot(true);
     m_thumbnailTimer.setInterval(120);
     connect(&m_thumbnailTimer, &QTimer::timeout, this, &PhotoMarkers::regroup);
+    m_regroupTimer.setSingleShot(true);
+    m_regroupTimer.setInterval(100);
+    connect(&m_regroupTimer, &QTimer::timeout, this, &PhotoMarkers::regroup);
     connect(m_client, &ImmichClient::thumbnailLoaded, this,
             [this](const QString &assetId, const QPixmap &thumbnail) {
                 if (!m_requestedThumbnails.contains(assetId) || thumbnail.isNull())
@@ -217,8 +222,15 @@ QString PhotoMarkers::circleIcon(int count)
     return name;
 }
 
+void PhotoMarkers::scheduleRegroup()
+{
+    // Restart so continuous pan/zoom only regroups after movement settles.
+    m_regroupTimer.start();
+}
+
 void PhotoMarkers::regroup()
 {
+    m_regroupTimer.stop();
     if (!m_map->isReady())
         return;
 
