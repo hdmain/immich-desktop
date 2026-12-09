@@ -2371,6 +2371,27 @@ void LibraryPage::layoutTimeline()
         return;
     }
 
+    // Anchor scroll to a tile near the top of the viewport so masonry reflow
+    // (e.g. late aspect fixes) does not jump the view upward while scrolling.
+    QScrollBar *scrollBar = m_scrollArea->verticalScrollBar();
+    const int scrollBefore = scrollBar->value();
+    MediaTile *anchorTile = nullptr;
+    int anchorOffset = 0;
+    for (const DaySection &section : std::as_const(m_sections)) {
+        for (MediaTile *tile : section.tiles) {
+            if (!tile)
+                continue;
+            const int bottom = tile->y() + tile->height();
+            if (bottom >= scrollBefore) {
+                anchorTile = tile;
+                anchorOffset = tile->y() - scrollBefore;
+                break;
+            }
+        }
+        if (anchorTile)
+            break;
+    }
+
     const qreal minRowHeight = GridZoom::minRowHeight(m_tileSize);
     const qreal maxRowHeight = GridZoom::maxRowHeight(m_tileSize);
     int y = 8;
@@ -2435,6 +2456,9 @@ void LibraryPage::layoutTimeline()
 
     const int reserved = estimateReservedTimelineHeight(remainingIndexedAssetCount());
     m_timelineHost->resize(viewportWidth, y + reserved + 16);
+    if (anchorTile) {
+        scrollBar->setValue(qMax(0, anchorTile->y() - anchorOffset));
+    }
     scheduleVisibleMediaUpdate();
     QTimer::singleShot(0, this, &LibraryPage::maybeLoadMore);
 }

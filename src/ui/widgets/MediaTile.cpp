@@ -86,7 +86,10 @@ void MediaTile::setThumbnail(const QPixmap &thumbnail)
     if (qMax(thumbnail.width(), thumbnail.height()) < thumbnailDimension())
         return;
     m_thumbnail = thumbnail;
-    if (thumbnail.height() > 0)
+    // Keep the Immich asset ratio for masonry layout. Paint already center-crops
+    // into the tile; overwriting from pixmap pixels reflows rows mid-scroll and
+    // jumps the gallery upward.
+    if (m_asset.aspectRatio <= 0.01 && thumbnail.height() > 0)
         m_resolvedAspectRatio = qreal(thumbnail.width()) / qreal(thumbnail.height());
     m_hasError = false;
     m_error.clear();
