@@ -9,7 +9,9 @@
 
 #include <QButtonGroup>
 #include <QEasingCurve>
+#include <QFrame>
 #include <QLabel>
+#include <QProgressBar>
 #include <QScrollArea>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -36,7 +38,10 @@ Sidebar::Sidebar(ThemeManager *themeManager, ImmichClient *immichClient, QWidget
     , m_navigationLabel(new QLabel(this))
     , m_navigationLayout(new QVBoxLayout)
     , m_navigationGroup(nullptr)
-    , m_serverStatus(new QLabel(this))
+    , m_serverCard(new QFrame(this))
+    , m_serverVersionLabel(new QLabel(m_serverCard))
+    , m_serverDiskBar(new QProgressBar(m_serverCard))
+    , m_serverDiskLabel(new QLabel(m_serverCard))
     , m_version(new QLabel(this))
     , m_toggleButton(new AnimatedButton(tr("Collapse"), QStringLiteral(":/icons/panel-left-close.svg"),
                                         themeManager, this))
@@ -90,13 +95,26 @@ Sidebar::Sidebar(ThemeManager *themeManager, ImmichClient *immichClient, QWidget
     layout->addWidget(scroll, 1);
     showMainNavigation();
 
-    m_serverStatus->setObjectName(QStringLiteral("sidebarServerStatus"));
-    m_serverStatus->setProperty("subheading", true);
-    m_serverStatus->setAlignment(Qt::AlignCenter);
-    m_serverStatus->setWordWrap(true);
-    m_serverStatus->setContentsMargins(0, 2, 0, 4);
-    m_serverStatus->hide();
-    layout->addWidget(m_serverStatus);
+    m_serverCard->setObjectName(QStringLiteral("sidebarServerCard"));
+    m_serverCard->setAttribute(Qt::WA_StyledBackground, true);
+    auto *serverLayout = new QVBoxLayout(m_serverCard);
+    serverLayout->setContentsMargins(12, 10, 12, 10);
+    serverLayout->setSpacing(6);
+    m_serverVersionLabel->setObjectName(QStringLiteral("sidebarServerVersion"));
+    m_serverVersionLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_serverVersionLabel->setWordWrap(true);
+    m_serverDiskBar->setObjectName(QStringLiteral("sidebarServerBar"));
+    m_serverDiskBar->setRange(0, 1000);
+    m_serverDiskBar->setValue(0);
+    m_serverDiskBar->setTextVisible(false);
+    m_serverDiskLabel->setObjectName(QStringLiteral("sidebarServerDisk"));
+    m_serverDiskLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_serverDiskLabel->setWordWrap(true);
+    serverLayout->addWidget(m_serverVersionLabel);
+    serverLayout->addWidget(m_serverDiskBar);
+    serverLayout->addWidget(m_serverDiskLabel);
+    m_serverCard->hide();
+    layout->addWidget(m_serverCard);
 
     m_toggleButton->setCheckable(false);
     connect(m_toggleButton, &QPushButton::clicked, this, &Sidebar::toggleCollapsed);
@@ -241,28 +259,36 @@ void Sidebar::refreshServerStatus()
 {
     const bool collapsed = m_themeManager->minimalistUi() || isCollapsed();
     if (!m_immichClient || !m_immichClient->isConfigured() || collapsed) {
-        m_serverStatus->hide();
-        m_serverStatus->clear();
+        m_serverCard->hide();
         return;
     }
 
-    QStringList lines;
     const QVersionNumber version = m_immichClient->serverVersion();
-    if (!version.isNull())
-        lines << tr("Immich v%1").arg(version.toString());
-
     const ImmichServerStorage storage = m_immichClient->serverStorage();
-    if (storage.valid)
-        lines << tr("%1 used of %2").arg(storage.diskUse, storage.diskSize);
-
-    if (lines.isEmpty()) {
-        m_serverStatus->hide();
-        m_serverStatus->clear();
+    if (version.isNull() && !storage.valid) {
+        m_serverCard->hide();
         return;
     }
 
-    m_serverStatus->setText(lines.join(QLatin1Char('\n')));
-    m_serverStatus->show();
+    if (!version.isNull()) {
+        m_serverVersionLabel->setText(tr("Immich v%1").arg(version.toString()));
+        m_serverVersionLabel->show();
+    } else {
+        m_serverVersionLabel->hide();
+    }
+
+    if (storage.valid) {
+        const int permille = qBound(0, qRound(storage.diskUsagePercentage * 10.0), 1000);
+        m_serverDiskBar->setValue(permille);
+        m_serverDiskLabel->setText(tr("%1 / %2").arg(storage.diskUse, storage.diskSize));
+        m_serverDiskBar->show();
+        m_serverDiskLabel->show();
+    } else {
+        m_serverDiskBar->hide();
+        m_serverDiskLabel->hide();
+    }
+
+    m_serverCard->show();
 }
 
 void Sidebar::expandSection(BrowseSection section)

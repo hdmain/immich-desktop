@@ -6,7 +6,9 @@
 #include <QWidget>
 
 class QButtonGroup;
+class QFrame;
 class QLabel;
+class QProgressBar;
 class QScrollArea;
 class QVariantAnimation;
 class QVBoxLayout;
@@ -57,7 +59,10 @@ private:
     QVBoxLayout *m_navigationLayout;
     QButtonGroup *m_navigationGroup;
     bool m_settingsMode = false;
-    QLabel *m_serverStatus;
+    QFrame *m_serverCard;
+    QLabel *m_serverVersionLabel;
+    QProgressBar *m_serverDiskBar;
+    QLabel *m_serverDiskLabel;
     QLabel *m_version;
     AnimatedButton *m_toggleButton;
     QVariantAnimation *m_widthAnimation;

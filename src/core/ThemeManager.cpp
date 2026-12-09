@@ -173,6 +173,32 @@ QString ThemeManager::buildStyleSheet() const
             letter-spacing: 0.06em;
             text-transform: uppercase;
         }
+        QFrame#sidebarServerCard {
+            background: %6;
+            border: 1px solid %4;
+            border-radius: 10px;
+        }
+        QLabel#sidebarServerVersion {
+            color: %1;
+            font-size: 9.5pt;
+            font-weight: 600;
+        }
+        QLabel#sidebarServerDisk {
+            color: %5;
+            font-size: 8.5pt;
+        }
+        QProgressBar#sidebarServerBar {
+            background: %2;
+            border: none;
+            border-radius: 4px;
+            text-align: center;
+            min-height: 8px;
+            max-height: 8px;
+        }
+        QProgressBar#sidebarServerBar::chunk {
+            background: %7;
+            border-radius: 4px;
+        }
         QLabel[section="true"] { font-size: 12pt; font-weight: 600; }
         QPushButton {
             background: %6;
