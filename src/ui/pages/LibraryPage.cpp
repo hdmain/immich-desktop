@@ -28,6 +28,7 @@
 
 #include <QApplication>
 #include <QBuffer>
+#include <QElapsedTimer>
 #include <QButtonGroup>
 #include <QClipboard>
 #include <QCheckBox>
@@ -90,7 +91,11 @@ constexpr int kGap = 3;
 constexpr int kSidePad = 12;
 constexpr int kAutoCheckIntervalMs = 30 * 1000;
 constexpr int kSearchDebounceMs = 350;
-constexpr int kParallelTimelineBuckets = 4;
+// Keep this low: each finished month still creates many MediaTile widgets on the
+// UI thread; more parallel fetches just queues bigger freezes.
+constexpr int kParallelTimelineBuckets = 2;
+constexpr int kTileCreateChunk = 32;
+constexpr int kTileCreateBudgetMs = 6;
 
 QString mediaFileFilter()
 {
@@ -795,6 +800,7 @@ void LibraryPage::setTileSize(int size)
         scrollBar->maximum() > 0 ? qreal(scrollBar->value()) / scrollBar->maximum() : 0.0;
     m_tileSize = size;
     m_zoomSlider->setValue(size);
+    invalidateTimelineLayoutCache();
     layoutTimeline();
     scrollBar->setValue(qRound(position * scrollBar->maximum()));
 
@@ -1596,66 +1602,117 @@ void LibraryPage::showAssets(const QList<ImmichAsset> &assets, const QString &ne
 void LibraryPage::appendAssetsToTimeline(const QList<ImmichAsset> &assets)
 {
     for (const ImmichAsset &asset : assets) {
-        if (m_tilesById.contains(asset.id))
+        if (asset.id.isEmpty() || m_tilesById.contains(asset.id)
+            || m_pendingTileIds.contains(asset.id))
             continue;
-
-        m_assets.append(asset);
-        DaySection *section = sectionForDate(sectionDate(asset));
-        auto *tile = new MediaTile(asset, m_timelineHost);
-        // Stay hidden until updateVisibleMedia shows near-viewport tiles; creating
-        // hundreds of visible widgets mid-scroll stalls on style polish.
-        tile->hide();
-        if (!asset.isLocalPending())
-            tile->setHoverPreview(m_videoHoverPreview);
-        section->tiles.append(tile);
-        m_tilesById.insert(asset.id, tile);
-        connect(tile, &MediaTile::activated, this,
-                [this](const ImmichAsset &asset) { openAsset(asset); });
-        connect(tile, &MediaTile::infoRequested, this, [this](const ImmichAsset &asset) {
-            if (MediaViewerDialog *viewer = openAsset(asset))
-                viewer->setInfoPanelVisible(true);
-        });
-        connect(tile, &MediaTile::highlighted, this, [this](const ImmichAsset &asset) {
-            m_currentAsset = asset;
-        });
-        connect(tile, &MediaTile::copyRequested, this, &LibraryPage::copyAsset);
-        connect(tile, &MediaTile::downloadRequested, this, &LibraryPage::downloadAsset);
-        connect(tile, &MediaTile::shareRequested, this, [this](const ImmichAsset &asset) {
-            (new ShareLinkDialog(m_client, asset, this))->show();
-        });
-        connect(tile, &MediaTile::trashRequested, this, &LibraryPage::trashAsset);
-        connect(tile, &MediaTile::deleteRequested, this, &LibraryPage::deleteAssetPermanently);
-        connect(tile, &MediaTile::locationRequested, this, [this](const ImmichAsset &asset) {
-            LocationDialog::editLocation(m_client, m_themeManager, QStringList{asset.id}, this);
-        });
-        connect(tile, &MediaTile::favoriteRequested, this,
-                [this](const ImmichAsset &asset, bool favorite) {
-                    m_favoriteRequests.insert(asset.id);
-                    m_client->setFavorite({asset.id}, favorite);
-                });
-        connect(tile, &MediaTile::selectionClicked, this,
-                [this](const ImmichAsset &asset, Qt::KeyboardModifiers modifiers) {
-                    m_selection->click(asset.id, modifiers, selectableOrder());
-                });
-        connect(tile, &MediaTile::selectionMenuRequested, this, &LibraryPage::showSelectionMenu);
-        connect(tile, &MediaTile::navigationRequested, this,
-                [this, tile](int key, Qt::KeyboardModifiers modifiers) {
-                    QList<MediaTile *> tiles;
-                    for (const DaySection &section : m_sections)
-                        tiles += section.tiles;
-                    MediaTile *target = neighbourTile(tiles, tile, key);
-                    if (!target)
-                        return;
-                    focusTile(target);
-                    if (modifiers & Qt::ShiftModifier)
-                        m_selection->extendTo(target->asset().id, selectableOrder(),
-                                              tile->asset().id);
-                });
-        tile->setSelecting(!m_selection->isEmpty());
+        m_pendingTileIds.insert(asset.id);
+        m_pendingTileAssets.append(asset);
     }
-
     if (!m_assets.isEmpty())
         m_newestAssetId = m_assets.first().id;
+    else if (!m_pendingTileAssets.isEmpty())
+        m_newestAssetId = m_pendingTileAssets.first().id;
+    scheduleTilePump();
+}
+
+void LibraryPage::scheduleTilePump()
+{
+    if (m_tilePumpScheduled || m_pendingTileAssets.isEmpty())
+        return;
+    m_tilePumpScheduled = true;
+    QTimer::singleShot(0, this, &LibraryPage::pumpPendingTiles);
+}
+
+void LibraryPage::pumpPendingTiles()
+{
+    m_tilePumpScheduled = false;
+    if (m_pendingTileAssets.isEmpty())
+        return;
+
+    QElapsedTimer timer;
+    timer.start();
+    int created = 0;
+    while (!m_pendingTileAssets.isEmpty() && created < kTileCreateChunk
+           && timer.elapsed() < kTileCreateBudgetMs) {
+        const ImmichAsset asset = m_pendingTileAssets.takeFirst();
+        m_pendingTileIds.remove(asset.id);
+        if (m_tilesById.contains(asset.id))
+            continue;
+        createTimelineTile(asset);
+        ++created;
+    }
+
+    if (created > 0)
+        scheduleLayout();
+
+    if (!m_pendingTileAssets.isEmpty())
+        scheduleTilePump();
+}
+
+void LibraryPage::createTimelineTile(const ImmichAsset &asset)
+{
+    m_assets.append(asset);
+    DaySection *section = sectionForDate(sectionDate(asset));
+    auto *tile = new MediaTile(asset, m_timelineHost);
+    // Stay hidden until updateVisibleMedia shows near-viewport tiles; creating
+    // hundreds of visible widgets mid-scroll stalls on style polish.
+    tile->hide();
+    if (!asset.isLocalPending())
+        tile->setHoverPreview(m_videoHoverPreview);
+    section->tiles.append(tile);
+    m_tilesById.insert(asset.id, tile);
+    connect(tile, &MediaTile::activated, this,
+            [this](const ImmichAsset &asset) { openAsset(asset); });
+    connect(tile, &MediaTile::infoRequested, this, [this](const ImmichAsset &asset) {
+        if (MediaViewerDialog *viewer = openAsset(asset))
+            viewer->setInfoPanelVisible(true);
+    });
+    connect(tile, &MediaTile::highlighted, this, [this](const ImmichAsset &asset) {
+        m_currentAsset = asset;
+    });
+    connect(tile, &MediaTile::copyRequested, this, &LibraryPage::copyAsset);
+    connect(tile, &MediaTile::downloadRequested, this, &LibraryPage::downloadAsset);
+    connect(tile, &MediaTile::shareRequested, this, [this](const ImmichAsset &asset) {
+        (new ShareLinkDialog(m_client, asset, this))->show();
+    });
+    connect(tile, &MediaTile::trashRequested, this, &LibraryPage::trashAsset);
+    connect(tile, &MediaTile::deleteRequested, this, &LibraryPage::deleteAssetPermanently);
+    connect(tile, &MediaTile::locationRequested, this, [this](const ImmichAsset &asset) {
+        LocationDialog::editLocation(m_client, m_themeManager, QStringList{asset.id}, this);
+    });
+    connect(tile, &MediaTile::favoriteRequested, this,
+            [this](const ImmichAsset &asset, bool favorite) {
+                m_favoriteRequests.insert(asset.id);
+                m_client->setFavorite({asset.id}, favorite);
+            });
+    connect(tile, &MediaTile::selectionClicked, this,
+            [this](const ImmichAsset &asset, Qt::KeyboardModifiers modifiers) {
+                m_selection->click(asset.id, modifiers, selectableOrder());
+            });
+    connect(tile, &MediaTile::selectionMenuRequested, this, &LibraryPage::showSelectionMenu);
+    connect(tile, &MediaTile::navigationRequested, this,
+            [this, tile](int key, Qt::KeyboardModifiers modifiers) {
+                QList<MediaTile *> tiles;
+                for (const DaySection &section : m_sections)
+                    tiles += section.tiles;
+                MediaTile *target = neighbourTile(tiles, tile, key);
+                if (!target)
+                    return;
+                focusTile(target);
+                if (modifiers & Qt::ShiftModifier)
+                    m_selection->extendTo(target->asset().id, selectableOrder(),
+                                          tile->asset().id);
+            });
+    tile->setSelecting(!m_selection->isEmpty());
+}
+
+void LibraryPage::invalidateTimelineLayoutCache()
+{
+    m_layoutViewportWidth = 0;
+    m_layoutTileSize = 0;
+    m_sectionLayoutTops.clear();
+    m_sectionLayoutTileCounts.clear();
+    m_layoutContentBottom = 0;
 }
 
 void LibraryPage::prependLocalAsset(const ImmichAsset &asset)
@@ -2232,8 +2289,10 @@ void LibraryPage::showThumbnail(const QString &assetId, const QPixmap &thumbnail
         scheduleVisibleMediaUpdate();
     // Compact grid ignores aspect ratio. Masonry only needs a relayout when the
     // ratio actually changes - relayouting on every thumbnail freezes scrolling.
-    if (!m_compactGrid && qAbs(tile->aspectRatio() - oldRatio) > 0.03)
+    if (!m_compactGrid && qAbs(tile->aspectRatio() - oldRatio) > 0.03) {
+        invalidateTimelineLayoutCache();
         scheduleLayout();
+    }
 }
 
 void LibraryPage::scheduleLayout()
@@ -2334,12 +2393,16 @@ void LibraryPage::clearTimeline()
     m_requestedThumbnails.clear();
     m_tileImages->clear();
     m_assets.clear();
+    m_pendingTileAssets.clear();
+    m_pendingTileIds.clear();
+    m_tilePumpScheduled = false;
     m_readyBucketAssets.clear();
     m_inflightBuckets.clear();
     m_nextBucketToRequest = 0;
     m_flushedBucketCount = 0;
     m_nextPage.clear();
     m_newestAssetId.clear();
+    invalidateTimelineLayoutCache();
 }
 
 void LibraryPage::layoutTimeline()
@@ -2370,38 +2433,99 @@ void LibraryPage::layoutTimeline()
         const int reserved = estimateReservedTimelineHeight(remainingIndexedAssetCount());
         m_timelineHost->resize(viewportWidth,
                                startY + totalRows * (cellSize + kGridGap) + reserved + 16);
+        invalidateTimelineLayoutCache();
+        m_layoutWasCompact = true;
         scheduleVisibleMediaUpdate();
         QTimer::singleShot(0, this, &LibraryPage::maybeLoadMore);
         return;
     }
 
-    // Anchor scroll to a tile near the top of the viewport so masonry reflow
-    // (e.g. late aspect fixes) does not jump the view upward while scrolling.
+    // Find the first section whose tile list changed (or that is new). Relayout
+    // only from there so scrolling into older months doesn't reflow everything.
+    int firstDirty = 0;
+    const bool cacheValid = !m_layoutWasCompact && m_layoutViewportWidth == viewportWidth
+                            && m_layoutTileSize == m_tileSize
+                            && m_sectionLayoutTops.size() == m_sectionLayoutTileCounts.size();
+    if (cacheValid) {
+        while (firstDirty < m_sectionLayoutTileCounts.size()
+               && firstDirty < m_sections.size()
+               && m_sections.at(firstDirty).tiles.size()
+                      == m_sectionLayoutTileCounts.at(firstDirty)) {
+            ++firstDirty;
+        }
+    }
+
+    const bool appendOnly = cacheValid && firstDirty > 0;
     QScrollBar *scrollBar = m_scrollArea->verticalScrollBar();
     const int scrollBefore = scrollBar->value();
     MediaTile *anchorTile = nullptr;
     int anchorOffset = 0;
-    for (const DaySection &section : std::as_const(m_sections)) {
-        for (MediaTile *tile : section.tiles) {
-            if (!tile)
-                continue;
-            const int bottom = tile->y() + tile->height();
-            if (bottom >= scrollBefore) {
-                anchorTile = tile;
-                anchorOffset = tile->y() - scrollBefore;
-                break;
+    if (!appendOnly) {
+        for (const DaySection &section : std::as_const(m_sections)) {
+            for (MediaTile *tile : section.tiles) {
+                if (!tile)
+                    continue;
+                const int bottom = tile->y() + tile->height();
+                if (bottom >= scrollBefore) {
+                    anchorTile = tile;
+                    anchorOffset = tile->y() - scrollBefore;
+                    break;
+                }
             }
+            if (anchorTile)
+                break;
         }
-        if (anchorTile)
-            break;
+        firstDirty = 0;
     }
 
     const qreal minRowHeight = GridZoom::minRowHeight(m_tileSize);
     const qreal maxRowHeight = GridZoom::maxRowHeight(m_tileSize);
-    int y = 8;
+    int y = appendOnly ? m_sectionLayoutTops.at(firstDirty) : 8;
 
-    for (int sectionIndex = 0; sectionIndex < m_sections.size(); ++sectionIndex) {
+    if (appendOnly) {
+        m_sectionLayoutTops.resize(firstDirty);
+        m_sectionLayoutTileCounts.resize(firstDirty);
+    } else {
+        m_sectionLayoutTops.clear();
+        m_sectionLayoutTileCounts.clear();
+    }
+
+    auto flushRow = [&](QList<MediaTile *> &row, qreal &rowAspectSum, bool justifyToWidth) {
+        if (row.isEmpty())
+            return;
+
+        const int gaps = kGap * qMax(0, row.size() - 1);
+        qreal height = m_tileSize;
+        const qreal naturalWidth = rowAspectSum * height + gaps;
+        if (justifyToWidth || naturalWidth > availableWidth) {
+            height = (availableWidth - gaps) / qMax(0.01, rowAspectSum);
+            height = qBound(minRowHeight, height, maxRowHeight);
+        } else {
+            height = qBound(minRowHeight, height, maxRowHeight);
+        }
+
+        const bool fillWidth = justifyToWidth || naturalWidth > availableWidth;
+        int x = kSidePad;
+        int used = 0;
+        for (int i = 0; i < row.size(); ++i) {
+            MediaTile *tile = row.at(i);
+            int width = qRound(tile->aspectRatio() * height);
+            if (fillWidth && i == row.size() - 1)
+                width = availableWidth - used;
+            width = qMax(40, width);
+            tile->setGeometry(x, y, width, qRound(height));
+            x += width + kGap;
+            used += width + (i == row.size() - 1 ? 0 : kGap);
+        }
+        y += qRound(height) + kGap;
+        row.clear();
+        rowAspectSum = 0.0;
+    };
+
+    for (int sectionIndex = firstDirty; sectionIndex < m_sections.size(); ++sectionIndex) {
         DaySection &section = m_sections[sectionIndex];
+        m_sectionLayoutTops.append(y);
+        m_sectionLayoutTileCounts.append(section.tiles.size());
 
         if (section.header) {
             section.header->setGeometry(kSidePad, y, availableWidth, 26);
@@ -2411,52 +2535,23 @@ void LibraryPage::layoutTimeline()
 
         QList<MediaTile *> row;
         qreal rowAspectSum = 0.0;
-
-        auto flushRow = [&](bool justifyToWidth) {
-            if (row.isEmpty())
-                return;
-
-            const int gaps = kGap * qMax(0, row.size() - 1);
-            qreal height = m_tileSize;
-            const qreal naturalWidth = rowAspectSum * height + gaps;
-            if (justifyToWidth || naturalWidth > availableWidth) {
-                height = (availableWidth - gaps) / qMax(0.01, rowAspectSum);
-                height = qBound(minRowHeight, height, maxRowHeight);
-            } else {
-                height = qBound(minRowHeight, height, maxRowHeight);
-            }
-
-            const bool fillWidth = justifyToWidth || naturalWidth > availableWidth;
-            int x = kSidePad;
-            int used = 0;
-            for (int i = 0; i < row.size(); ++i) {
-                MediaTile *tile = row.at(i);
-                int width = qRound(tile->aspectRatio() * height);
-                if (fillWidth && i == row.size() - 1)
-                    width = availableWidth - used;
-                width = qMax(40, width);
-                tile->setGeometry(x, y, width, qRound(height));
-                x += width + kGap;
-                used += width + (i == row.size() - 1 ? 0 : kGap);
-            }
-            y += qRound(height) + kGap;
-            row.clear();
-            rowAspectSum = 0.0;
-        };
-
         for (MediaTile *tile : section.tiles) {
             const qreal ratio = tile->aspectRatio();
             const qreal projected =
                 (rowAspectSum + ratio) * m_tileSize + kGap * row.size();
             if (!row.isEmpty() && projected > availableWidth)
-                flushRow(true);
+                flushRow(row, rowAspectSum, true);
             row.append(tile);
             rowAspectSum += ratio;
         }
-        // Short trailing rows (e.g. a single photo) keep a capped natural size.
-        flushRow(false);
+        flushRow(row, rowAspectSum, false);
         y += 10;
     }
+
+    m_layoutContentBottom = y;
+    m_layoutViewportWidth = viewportWidth;
+    m_layoutTileSize = m_tileSize;
+    m_layoutWasCompact = false;
 
     const int reserved = estimateReservedTimelineHeight(remainingIndexedAssetCount());
     m_timelineHost->resize(viewportWidth, y + reserved + 16);

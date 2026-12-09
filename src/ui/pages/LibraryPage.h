@@ -204,6 +204,10 @@ private:
     void showRandomAssets(const QString &kind, const QList<Aurora::ImmichAsset> &assets,
                           bool more);
     void appendAssetsToTimeline(const QList<ImmichAsset> &assets);
+    void createTimelineTile(const ImmichAsset &asset);
+    void scheduleTilePump();
+    void pumpPendingTiles();
+    void invalidateTimelineLayoutCache();
     void prependLocalAsset(const ImmichAsset &asset);
     void removeLocalAsset(const QString &assetId);
     void loadLocalThumbnail(MediaTile *tile, const ImmichAsset &asset);
@@ -303,6 +307,18 @@ private:
     int m_timelineEpoch = 0;
     int m_nextBucketToRequest = 0;
     int m_flushedBucketCount = 0;
+    // Create MediaTiles in small time-sliced chunks so scrolling stays responsive
+    // while months are still arriving.
+    QList<ImmichAsset> m_pendingTileAssets;
+    QSet<QString> m_pendingTileIds;
+    bool m_tilePumpScheduled = false;
+    // Masonry append cache: skip reflowing sections whose tile lists are unchanged.
+    int m_layoutViewportWidth = 0;
+    int m_layoutTileSize = 0;
+    bool m_layoutWasCompact = false;
+    QList<int> m_sectionLayoutTops;      // y of each section header/start
+    QList<int> m_sectionLayoutTileCounts;
+    int m_layoutContentBottom = 0;
     QDate m_pendingScrollToDate;
     QDate m_pendingDay;
     bool m_reloadOnShow = false;
