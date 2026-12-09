@@ -175,6 +175,18 @@ AppearancePage::AppearancePage(ThemeManager *themeManager, ImmichClient *client,
     minimalistHelp->setProperty("subheading", true);
     minimalistHelp->setWordWrap(true);
     iconsLayout->addWidget(minimalistHelp);
+#ifdef IMMICH_HAVE_MAP
+    m_themedMaps = new QCheckBox(tr("Colour maps to match the theme"), iconsCard);
+    m_themedMaps->setCursor(Qt::PointingHandCursor);
+    iconsLayout->addWidget(m_themedMaps);
+    auto *themedMapsHelp = new QLabel(
+        tr("Draws maps in your theme's colours. Turn it off for Immich's own map colours."),
+        iconsCard);
+    themedMapsHelp->setProperty("subheading", true);
+    themedMapsHelp->setWordWrap(true);
+    iconsLayout->addWidget(themedMapsHelp);
+    connect(m_themedMaps, &QCheckBox::toggled, m_themeManager, &ThemeManager::setThemedMaps);
+#endif
     contentRoot->addWidget(iconsCard);
 
     QVBoxLayout *paletteLayout = nullptr;
@@ -467,6 +479,10 @@ void AppearancePage::syncControls()
     const QSignalBlocker minimalBlocker(m_minimalistUi);
     m_iconPackCombo->setCurrentIndex(m_iconPackCombo->findData(m_themeManager->iconPack()));
     m_minimalistUi->setChecked(m_themeManager->minimalistUi());
+    if (m_themedMaps) {
+        const QSignalBlocker themedMapsBlocker(m_themedMaps);
+        m_themedMaps->setChecked(m_themeManager->themedMaps());
+    }
     const qreal scale = devicePixelRatioF();
     QPixmap preview(QSize(120, 28) * scale);
     preview.setDevicePixelRatio(scale);

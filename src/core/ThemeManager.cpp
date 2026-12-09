@@ -45,6 +45,14 @@ void ThemeManager::setMinimalistUi(bool enabled)
     refresh();
 }
 
+void ThemeManager::setThemedMaps(bool enabled)
+{
+    if (m_settings.themedMaps == enabled)
+        return;
+    m_settings.themedMaps = enabled;
+    refresh();
+}
+
 void ThemeManager::setCustomColor(ColorRole role, const QColor &color)
 {
     if (!color.isValid())

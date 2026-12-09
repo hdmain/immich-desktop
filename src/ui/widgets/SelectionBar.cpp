@@ -24,6 +24,7 @@ SelectionBar::SelectionBar(QWidget *parent)
     , m_download(new QPushButton(this))
     , m_favorite(new QPushButton(this))
     , m_archive(new QPushButton(this))
+    , m_location(new QPushButton(this))
     , m_trash(new QPushButton(this))
     , m_delete(new QPushButton(this))
     , m_restore(new QPushButton(this))
@@ -54,6 +55,7 @@ SelectionBar::SelectionBar(QWidget *parent)
     configureActionButton(m_download, QStringLiteral(":/icons/download.svg"));
     configureActionButton(m_favorite, QStringLiteral(":/icons/heart.svg"));
     configureActionButton(m_archive, QStringLiteral(":/icons/archive.svg"));
+    configureActionButton(m_location, QStringLiteral(":/icons/map-pin.svg"));
     configureActionButton(m_trash, QStringLiteral(":/icons/trash.svg"));
     configureActionButton(m_delete, QStringLiteral(":/icons/circle-x.svg"));
     configureActionButton(m_restore, QStringLiteral(":/icons/rotate-ccw.svg"));
@@ -61,7 +63,7 @@ SelectionBar::SelectionBar(QWidget *parent)
     layout->addWidget(clear);
     layout->addWidget(m_count);
     layout->addStretch(1);
-    for (QPushButton *button : {m_selectAll, m_open, m_download, m_favorite, m_archive, m_restore,
+    for (QPushButton *button : {m_selectAll, m_open, m_download, m_favorite, m_location, m_archive, m_restore,
                                 m_trash, m_delete}) {
         button->setCursor(Qt::PointingHandCursor);
         layout->addWidget(button);
@@ -76,6 +78,7 @@ SelectionBar::SelectionBar(QWidget *parent)
             [this] { emit favoriteRequested(!m_allFavorite); });
     connect(m_archive, &QPushButton::clicked, this,
             [this] { emit archiveRequested(m_mode != Mode::Archive); });
+    connect(m_location, &QPushButton::clicked, this, &SelectionBar::locationRequested);
     connect(m_trash, &QPushButton::clicked, this, &SelectionBar::trashRequested);
     connect(m_delete, &QPushButton::clicked, this, &SelectionBar::deleteRequested);
     connect(m_restore, &QPushButton::clicked, this, &SelectionBar::restoreRequested);
@@ -132,6 +135,7 @@ void SelectionBar::updateButtons()
     const bool trash = m_mode == Mode::Trash;
     m_favorite->setVisible(!trash);
     m_archive->setVisible(!trash);
+    m_location->setVisible(!trash);
     m_trash->setVisible(!trash);
     m_restore->setVisible(trash);
     m_favorite->setProperty("actionIcon", m_allFavorite ? QStringLiteral(":/icons/heart-filled.svg")
@@ -178,6 +182,8 @@ void SelectionBar::applyDensity(Density density)
         m_mode == Mode::Archive ? tr("Move out of Archive") : tr("Move to Archive");
     const QString archiveShort =
         m_mode == Mode::Archive ? tr("Unarchive") : tr("Archive");
+    const QString locationFull = tr("Set location");
+    const QString locationShort = tr("Location");
     const QString trashFull = tr("Move to trash");
     const QString trashShort = tr("Trash");
     const QString deleteFull = tr("Delete permanently");
@@ -192,6 +198,8 @@ void SelectionBar::applyDensity(Density density)
                   favoriteFull);
     setButtonText(m_archive, icons ? QString() : (shortLabels ? archiveShort : archiveFull),
                   archiveFull);
+    setButtonText(m_location, icons ? QString() : (shortLabels ? locationShort : locationFull),
+                  locationFull);
     setButtonText(m_trash, icons ? QString() : (shortLabels ? trashShort : trashFull), trashFull);
     setButtonText(m_delete, icons ? QString() : (shortLabels ? deleteShort : deleteFull),
                   deleteFull);

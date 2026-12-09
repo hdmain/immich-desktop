@@ -9,6 +9,9 @@
 #include "ui/AppIcon.h"
 #include "ui/pages/ExplorePage.h"
 #include "ui/pages/LibraryPage.h"
+#ifdef IMMICH_HAVE_MAP
+#include "ui/pages/MapPage.h"
+#endif
 #include "ui/pages/SettingsPage.h"
 #include "ui/widgets/AnimatedStackedWidget.h"
 #include "ui/widgets/BrowseTree.h"
@@ -282,6 +285,22 @@ MainWindow::MainWindow(ThemeManager *themeManager, UpdateManager *updateManager,
     connect(libraryPage, &LibraryPage::folderRequested, this, showFolder);
     connect(explorePage, &ExplorePage::folderRequested, this, showFolder);
     m_pages->addWidget(m_settingsPage);
+#ifdef IMMICH_HAVE_MAP
+    auto *mapPage = new MapPage(themeManager, immichClient, m_pages);
+    connect(mapPage, &MapPage::openRequested, libraryPage, &LibraryPage::openAssets);
+    // Map areas open in Explore's grid; from a viewer, behind it.
+    auto showMapArea = [this, explorePage](const QString &title, const QString &bbox) {
+        explorePage->showMapArea(title, bbox);
+        m_pages->setCurrentIndexAnimated(1);
+        m_topBar->setPageTitle(title);
+        m_sidebar->setCurrentPage(7);
+    };
+    connect(mapPage, &MapPage::areaRequested, this, showMapArea);
+    connect(libraryPage, &LibraryPage::mapAreaRequested, this, showMapArea);
+    connect(explorePage, &ExplorePage::mapAreaRequested, this, showMapArea);
+    connect(explorePage, &ExplorePage::mapRequested, this, [this] { selectPage(7); });
+    m_pages->addWidget(mapPage); // Stack index 3, sidebar page 7.
+#endif
     workspaceLayout->addWidget(m_pages, 1);
     bodyLayout->addWidget(workspace, 1);
     root->addWidget(body, 1);
@@ -455,11 +474,11 @@ void MainWindow::releaseIdleMemory()
 
 void MainWindow::selectPage(int index)
 {
-    if (index < 0 || index > 6)
+    if (index < 0 || index > 7)
         return;
 
     m_pageIndex = index;
-    if (index <= 1)
+    if (index <= 1 || index == 7)
         m_lastMainPage = index;
 
     if (index == 0) {
@@ -468,6 +487,9 @@ void MainWindow::selectPage(int index)
     } else if (index == 1) {
         m_topBar->setPageTitle(tr("Explore"));
         m_pages->setCurrentIndexAnimated(1);
+    } else if (index == 7) {
+        m_topBar->setPageTitle(tr("Map"));
+        m_pages->setCurrentIndexAnimated(3);
     } else {
         if (index == 2) {
             m_settingsPage->showConnection();

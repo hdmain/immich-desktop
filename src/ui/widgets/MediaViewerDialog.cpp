@@ -31,7 +31,7 @@ MediaViewerDialog::MediaViewerDialog(ThemeManager *themeManager, ImmichClient *c
     , m_stack(new QStackedWidget(this))
     , m_preview(new ZoomPanWidget(this))
     , m_videoPlayer(new VideoPlayerWidget(client, this))
-    , m_infoPanel(new AssetInfoPanel(client, this))
+    , m_infoPanel(new AssetInfoPanel(client, themeManager, this))
 {
     setAttribute(Qt::WA_DeleteOnClose);
     setAttribute(Qt::WA_StyledBackground, true);
@@ -55,6 +55,9 @@ MediaViewerDialog::MediaViewerDialog(ThemeManager *themeManager, ImmichClient *c
         button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         return button;
     };
+    m_backButton = makeButton(tr("Back"), QStringLiteral(":/icons/arrow-left.svg"));
+    m_backButton->setToolTip(tr("Back to where you were (Alt+Left)"));
+    m_backButton->hide();
     m_previousButton = makeButton({}, QStringLiteral(":/icons/chevron-left.svg"));
     m_nextButton = makeButton({}, QStringLiteral(":/icons/chevron-right.svg"));
     m_favoriteButton = makeButton(tr("Favorite"), QStringLiteral(":/icons/heart.svg"));
@@ -74,6 +77,7 @@ MediaViewerDialog::MediaViewerDialog(ThemeManager *themeManager, ImmichClient *c
     m_nextButton->setToolTip(tr("Next (Right arrow)"));
 
     auto *controls = new QHBoxLayout;
+    controls->addWidget(m_backButton);
     controls->addWidget(m_previousButton);
     controls->addWidget(m_nextButton);
     controls->addStretch(1);
@@ -145,6 +149,20 @@ MediaViewerDialog::MediaViewerDialog(ThemeManager *themeManager, ImmichClient *c
             &MediaViewerDialog::tagRequested);
     connect(m_infoPanel, &AssetInfoPanel::folderRequested, this,
             &MediaViewerDialog::folderRequested);
+    connect(m_client, &ImmichClient::assetInfoLoaded, this, [this](const ImmichAsset &info) {
+        if (info.id != m_asset.id || !m_asset.type.isEmpty())
+            return;
+        if (info.isVideo()) {
+            setAsset(info); // Swaps the picture for the player.
+            return;
+        }
+        m_asset.type = info.type;
+        m_asset.fileName = info.fileName;
+        m_asset.favorite = m_favoriteChanges.value(info.id, info.favorite);
+        if (!info.fileName.isEmpty())
+            setWindowTitle(info.fileName);
+        updateFavoriteButton();
+    });
     connect(m_client, &ImmichClient::assetDetailsLoaded, this,
             [this](const ImmichAssetDetails &details) {
                 if (details.asset.id == m_asset.id && !details.asset.fileName.isEmpty())
@@ -170,6 +188,11 @@ MediaViewerDialog::MediaViewerDialog(ThemeManager *themeManager, ImmichClient *c
         if (m_copyButton->isVisible())
             copyPhoto();
     });
+    connect(m_backButton, &QPushButton::clicked, this, &MediaViewerDialog::goBack);
+    connect(new QShortcut(QKeySequence::Back, this), &QShortcut::activated, this,
+            &MediaViewerDialog::goBack);
+    connect(m_infoPanel, &AssetInfoPanel::mapPhotosRequested, this,
+            &MediaViewerDialog::followTrail);
     auto *infoShortcut = new QShortcut(QKeySequence(Qt::Key_I), this);
     connect(infoShortcut, &QShortcut::activated, m_infoButton, &QPushButton::toggle);
 
@@ -250,6 +273,9 @@ void MediaViewerDialog::setAsset(const ImmichAsset &asset, bool autoplay)
         m_stack->setCurrentWidget(m_preview);
     }
     m_client->loadPreview(asset.id);
+    // Photos known only by id (e.g. from the map) get the rest filled in.
+    if (asset.type.isEmpty())
+        m_client->fetchAssetInfo(asset.id);
     m_infoPanel->setAsset(asset);
     updateNavigation();
     // A photo counts as viewed once it has been open a moment, so skimming
@@ -302,6 +328,51 @@ void MediaViewerDialog::setInfoPanelVisible(bool visible)
     const QSignalBlocker blocker(m_infoButton);
     m_infoButton->setChecked(visible);
     m_infoPanel->setVisible(visible);
+}
+
+MediaViewerDialog::NeighborProvider
+MediaViewerDialog::neighborsIn(const QList<ImmichAsset> &assets)
+{
+    return [assets](const QString &assetId, int step) {
+        for (qsizetype i = 0; i < assets.size(); ++i) {
+            if (assets.at(i).id == assetId) {
+                const qsizetype target = i + step;
+                return target >= 0 && target < assets.size() ? assets.at(target) : ImmichAsset{};
+            }
+        }
+        return ImmichAsset{};
+    };
+}
+
+// From the info panel's map; Back returns to where you were.
+void MediaViewerDialog::followTrail(const QStringList &assetIds, const QString &title,
+                                    const QString &bbox)
+{
+    if (assetIds.isEmpty())
+        return;
+    m_trail.append({m_asset, m_neighbors});
+    QList<ImmichAsset> assets;
+    for (const QString &id : assetIds) {
+        ImmichAsset asset;
+        asset.id = id; // The rest is looked up when shown.
+        assets.append(asset);
+    }
+    m_neighbors = neighborsIn(assets);
+    m_lastDirection = 1;
+    setAsset(assets.first());
+    m_backButton->show();
+    if (assetIds.size() > 1)
+        emit mapAreaRequested(title, bbox);
+}
+
+void MediaViewerDialog::goBack()
+{
+    if (m_trail.isEmpty())
+        return;
+    const TrailStep step = m_trail.takeLast();
+    m_neighbors = step.neighbors;
+    setAsset(step.asset);
+    m_backButton->setVisible(!m_trail.isEmpty());
 }
 
 void MediaViewerDialog::step(int direction)

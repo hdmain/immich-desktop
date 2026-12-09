@@ -189,7 +189,8 @@ void Sidebar::refreshLayout(bool animate)
 
 void Sidebar::setCurrentPage(int index)
 {
-    if (index <= 1)
+    // Library, Explore and Map (7) live in the main list; 2-6 are settings.
+    if (index <= 1 || index == 7)
         showMainNavigation();
     else
         showSettingsNavigation();
@@ -312,6 +313,9 @@ void Sidebar::showMainNavigation()
                   QStringLiteral(":/icons/images.svg"), 0);
     addNavigation(tr("Explore"),
                   QStringLiteral(":/icons/layout-dashboard.svg"), 1);
+#ifdef IMMICH_HAVE_MAP
+    addNavigation(tr("Map"), QStringLiteral(":/icons/map-pin.svg"), 7);
+#endif
     addSectionNavigation(BrowseSection::People, tr("People"), QStringLiteral(":/icons/users.svg"));
     addSectionNavigation(BrowseSection::Favorites, tr("Favorites"),
                          QStringLiteral(":/icons/heart.svg"));

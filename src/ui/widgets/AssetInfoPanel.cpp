@@ -1,6 +1,11 @@
 #include "ui/widgets/AssetInfoPanel.h"
 
 #include "ui/IconUtils.h"
+#include "ui/widgets/LocationDialog.h"
+#ifdef IMMICH_HAVE_MAP
+#include "ui/widgets/MapView.h"
+#include "ui/widgets/PhotoMarkers.h"
+#endif
 
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -11,6 +16,7 @@
 #include <QScrollArea>
 #include <QShowEvent>
 #include <QStyle>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace Aurora {
@@ -43,9 +49,10 @@ QString exposureSummary(const ImmichAssetDetails &details)
 
 } // namespace
 
-AssetInfoPanel::AssetInfoPanel(ImmichClient *client, QWidget *parent)
+AssetInfoPanel::AssetInfoPanel(ImmichClient *client, ThemeManager *themeManager, QWidget *parent)
     : QFrame(parent)
     , m_client(client)
+    , m_themeManager(themeManager)
     , m_content(new QVBoxLayout)
     , m_status(new QLabel(this))
 {
@@ -97,6 +104,16 @@ AssetInfoPanel::AssetInfoPanel(ImmichClient *client, QWidget *parent)
                 if (assetId == m_assetId)
                     m_status->setText(tr("Details unavailable\n%1").arg(message));
             });
+    connect(m_client, &ImmichClient::locationChanged, this, [this](const QStringList &assetIds) {
+        if (!assetIds.contains(m_assetId))
+            return;
+        requestDetails();
+        // Immich looks up the city in the background, so check again shortly.
+        QTimer::singleShot(3000, this, [this, id = m_assetId] {
+            if (id == m_assetId && isVisible())
+                requestDetails();
+        });
+    });
     connect(m_client, &ImmichClient::assetAlbumsLoaded, this,
             [this](const QString &assetId, const QList<ImmichAlbum> &albums) {
                 m_albumsByAsset.insert(assetId, albums);
@@ -152,6 +169,13 @@ void AssetInfoPanel::requestDetails()
 
 void AssetInfoPanel::clearContent()
 {
+#ifdef IMMICH_HAVE_MAP
+    // The map lives on between photos; take it out before its section goes.
+    if (m_map) {
+        m_map->hide();
+        m_map->setParent(this);
+    }
+#endif
     while (QLayoutItem *item = m_content->takeAt(0)) {
         if (QWidget *widget = item->widget())
             widget->deleteLater();
@@ -165,6 +189,7 @@ void AssetInfoPanel::clearContent()
 void AssetInfoPanel::showDetails(const ImmichAssetDetails &details)
 {
     clearContent();
+    m_details = details;
     m_status->hide();
     const QLocale locale;
 
@@ -206,7 +231,9 @@ void AssetInfoPanel::showDetails(const ImmichAssetDetails &details)
     if (!cameraLines.isEmpty())
         addSection(QStringLiteral(":/icons/camera.svg"), tr("Camera"), cameraLines);
 
-    if (details.hasLocation || !details.city.isEmpty()) {
+    // Other users' photos can't be edited, so only show their location if there is one.
+    const bool editable = !details.sharedByOtherUser;
+    if (details.hasLocation || !details.city.isEmpty() || editable) {
         QList<QWidget *> locationLines;
         QStringList place;
         for (const QString &part : {details.city, details.state, details.country}) {
@@ -227,11 +254,28 @@ void AssetInfoPanel::showDetails(const ImmichAssetDetails &details)
                                            .arg(locale.toString(details.latitude, 'f', 5),
                                                 locale.toString(details.longitude, 'f', 5)),
                                        true);
+#ifdef IMMICH_HAVE_MAP
+            locationLines << showMap(details, editable);
+#else
             auto *map = makeLabel(tr("Map coming soon"), true);
             map->setObjectName(QStringLiteral("mapPlaceholder"));
             map->setAlignment(Qt::AlignCenter);
             map->setMinimumHeight(96);
             locationLines << map;
+#endif
+        } else if (place.isEmpty()) {
+            locationLines << makeLabel(tr("No location"), true);
+        }
+        // With a map, its pencil edits; without one, a link does.
+#ifdef IMMICH_HAVE_MAP
+        const bool needsLink = editable && !details.hasLocation;
+#else
+        const bool needsLink = editable;
+#endif
+        if (needsLink) {
+            auto *editLink = makeLink(details.hasLocation ? tr("Edit location") : tr("Add location"));
+            connect(editLink, &QPushButton::clicked, this, &AssetInfoPanel::editLocation);
+            locationLines << editLink;
         }
         addSection(QStringLiteral(":/icons/map-pin.svg"), tr("Location"), locationLines);
     }
@@ -387,6 +431,50 @@ QWidget *AssetInfoPanel::addSection(const QString &iconResource, const QString &
 
     m_content->addWidget(section);
     return section;
+}
+
+#ifdef IMMICH_HAVE_MAP
+MapView *AssetInfoPanel::showMap(const ImmichAssetDetails &details, bool editable)
+{
+    if (!m_map) {
+        m_map = new MapView(m_client, m_themeManager, MapView::Mode::Preview, this);
+        m_map->setFixedHeight(180);
+        m_map->setToolTip(tr("Drag to look around; click a photo to go there"));
+        m_mapEdit = m_map->addCornerButton(QStringLiteral(":/icons/pencil.svg"), tr("Edit location"));
+        connect(m_mapEdit, &QPushButton::clicked, this, &AssetInfoPanel::editLocation);
+        m_mapMarkers = new PhotoMarkers(m_map, m_client, m_themeManager, m_map);
+        m_mapMarkers->setPhotoLimit(0); // Counts only; thumbnails crowd a map this small.
+        m_mapMarkers->setSpacing(48);
+        connect(m_mapMarkers, &PhotoMarkers::groupClicked, this,
+                [this](const PhotoMarkers::Group &group) {
+                    emit mapPhotosRequested(group.assetIds, group.title, group.bbox);
+                });
+        connect(m_client, &ImmichClient::mapMarkersLoaded, this,
+                [this](const QList<ImmichMapMarker> &markers, bool favoritesOnly,
+                       bool includeArchived) {
+                    if (!favoritesOnly && !includeArchived)
+                        m_mapMarkers->setMarkers(markers);
+                });
+        connect(m_client, &ImmichClient::locationChanged, this, [this] { m_mapMarkersStale = true; });
+    }
+    if (m_mapMarkersStale) {
+        m_mapMarkersStale = false;
+        if (m_client->hasMapMarkers())
+            m_mapMarkers->setMarkers(m_client->mapMarkers());
+        else
+            m_client->loadMapMarkers(false, false);
+    }
+    m_mapMarkers->setHiddenAsset(details.asset.id);
+    m_mapEdit->setVisible(editable);
+    m_map->setLocation(details.latitude, details.longitude, 15.0); // A few streets around.
+    m_map->show();
+    return m_map;
+}
+#endif
+
+void AssetInfoPanel::editLocation()
+{
+    LocationDialog::editLocation(m_client, m_themeManager, m_details, this);
 }
 
 QLabel *AssetInfoPanel::makeLabel(const QString &text, bool muted)

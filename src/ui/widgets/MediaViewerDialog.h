@@ -25,6 +25,7 @@ class MediaViewerDialog final : public QDialog {
 public:
     // Returns the asset `step` positions away from `assetId`, or an empty asset.
     using NeighborProvider = std::function<ImmichAsset(const QString &assetId, int step)>;
+    static NeighborProvider neighborsIn(const QList<ImmichAsset> &assets);
 
     MediaViewerDialog(ThemeManager *themeManager, ImmichClient *client,
                       const ImmichAsset &asset, NeighborProvider neighbors,
@@ -47,8 +48,16 @@ signals:
     void albumRequested(const Aurora::ImmichAlbum &album);
     void tagRequested(const Aurora::ImmichTag &tag);
     void folderRequested(const QString &path, const QString &title);
+    void mapAreaRequested(const QString &title, const QString &bbox);
 
 private:
+    // Each place visited from the map, so Back can return to where you were.
+    struct TrailStep {
+        ImmichAsset asset;
+        NeighborProvider neighbors;
+    };
+    void followTrail(const QStringList &assetIds, const QString &title, const QString &bbox);
+    void goBack();
     void setAsset(const ImmichAsset &asset, bool autoplay = false);
     void step(int direction);
     void handleAssetsDeleted(const QStringList &assetIds);
@@ -64,9 +73,11 @@ private:
     ImmichAsset m_previousAsset;
     ImmichAsset m_nextAsset;
     int m_lastDirection = 1;
+    QList<TrailStep> m_trail;
     QStackedWidget *m_stack;
     ZoomPanWidget *m_preview;
     VideoPlayerWidget *m_videoPlayer;
+    QPushButton *m_backButton;
     QPushButton *m_previousButton;
     QPushButton *m_nextButton;
     QPushButton *m_copyButton;

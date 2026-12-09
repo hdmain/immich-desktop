@@ -274,6 +274,7 @@ AppearanceSettings AppSettings::loadAppearance() const
     if (result.iconPack != QStringLiteral("tabler") && result.iconPack != QStringLiteral("bootstrap"))
         result.iconPack = QStringLiteral("lucide");
     result.minimalistUi = m_settings.value(QStringLiteral("appearance/minimalistUi"), false).toBool();
+    result.themedMaps = m_settings.value(QStringLiteral("appearance/themedMaps"), true).toBool();
     result.preset = themePresetFromKey(
         m_settings.value(QStringLiteral("appearance/theme"), QStringLiteral("dark")).toString());
 
@@ -294,6 +295,7 @@ void AppSettings::saveAppearance(const AppearanceSettings &appearance)
 {
     m_settings.setValue(QStringLiteral("appearance/iconPack"), appearance.iconPack);
     m_settings.setValue(QStringLiteral("appearance/minimalistUi"), appearance.minimalistUi);
+    m_settings.setValue(QStringLiteral("appearance/themedMaps"), appearance.themedMaps);
     m_settings.setValue(QStringLiteral("appearance/theme"), themePresetKey(appearance.preset));
 
     m_settings.beginGroup(QStringLiteral("appearance/customPalette"));
@@ -507,6 +509,41 @@ void AppSettings::saveSort(const QString &view, const AssetSort &sort)
             return;
         }
     }
+}
+
+bool AppSettings::hasOriginalLocation(const QString &assetId) const
+{
+    return m_accountSettings->contains(QStringLiteral("originalLocations/") + assetId);
+}
+
+std::optional<QPointF> AppSettings::loadOriginalLocation(const QString &assetId) const
+{
+    const QStringList parts = m_accountSettings->value(QStringLiteral("originalLocations/") + assetId)
+                                  .toString()
+                                  .split(u',');
+    bool okLat = false;
+    bool okLon = false;
+    if (parts.size() == 2) {
+        const double latitude = parts.at(0).toDouble(&okLat);
+        const double longitude = parts.at(1).toDouble(&okLon);
+        if (okLat && okLon)
+            return QPointF(latitude, longitude);
+    }
+    return std::nullopt;
+}
+
+void AppSettings::saveOriginalLocation(const QString &assetId, const std::optional<QPointF> &location)
+{
+    m_accountSettings->setValue(QStringLiteral("originalLocations/") + assetId,
+                                location ? QStringLiteral("%1,%2")
+                                               .arg(location->x(), 0, 'f', 7)
+                                               .arg(location->y(), 0, 'f', 7)
+                                         : QString());
+}
+
+void AppSettings::removeOriginalLocation(const QString &assetId)
+{
+    m_accountSettings->remove(QStringLiteral("originalLocations/") + assetId);
 }
 
 DownloadSettings AppSettings::loadDownload() const

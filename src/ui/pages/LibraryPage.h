@@ -10,6 +10,8 @@
 #include <QSet>
 #include <QWidget>
 
+#include <functional>
+
 class QDragEnterEvent;
 class QComboBox;
 class QCheckBox;
@@ -65,8 +67,11 @@ signals:
     void albumRequested(const Aurora::ImmichAlbum &album);
     void tagRequested(const Aurora::ImmichTag &tag);
     void folderRequested(const QString &path, const QString &title);
+    void mapAreaRequested(const QString &title, const QString &bbox);
 
 public slots:
+    // The viewer steps through just these photos.
+    void openAssets(const QList<Aurora::ImmichAsset> &assets, int index);
     // Several photos at once, each confirmed once for the lot.
     void trashAssets(const QList<Aurora::ImmichAsset> &assets);
     void deleteAssetsPermanently(const QList<Aurora::ImmichAsset> &assets);
@@ -168,7 +173,8 @@ private:
     void updateSearchOptionsUi();
     ImmichAsset currentAssetForClipboard() const;
     void promptDownload(const Aurora::ImmichAsset &asset);
-    MediaViewerDialog *openAsset(const Aurora::ImmichAsset &asset);
+    using NeighborProvider = std::function<Aurora::ImmichAsset(const QString &, int)>;
+    MediaViewerDialog *openAsset(const Aurora::ImmichAsset &asset, NeighborProvider neighbors = {});
     ImmichAsset adjacentAsset(const QString &assetId, int step);
     void confirmAndDelete(const QList<Aurora::ImmichAsset> &assets, bool permanent);
     // Selecting photos in the grid.

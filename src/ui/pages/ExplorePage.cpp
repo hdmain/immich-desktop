@@ -9,6 +9,7 @@
 #include "ui/TileSelection.h"
 #include "ui/widgets/FlowLayout.h"
 #include "ui/widgets/DayHeader.h"
+#include "ui/widgets/LocationDialog.h"
 #include "ui/widgets/MediaTile.h"
 #include "ui/widgets/MediaViewerDialog.h"
 #include "ui/widgets/ScrollToTopButton.h"
@@ -462,6 +463,10 @@ ExplorePage::ExplorePage(ThemeManager *themeManager, ImmichClient *client, QWidg
                                        : tr("Move %n photos out of the archive?", nullptr, count)))
             return;
         m_client->setArchived(ids, archive);
+    });
+    connect(bar, &SelectionBar::locationRequested, this, [this] {
+        LocationDialog::editLocation(m_client, m_themeManager,
+                                     m_collectionSelection->ordered(collectionOrder()), this);
     });
     connect(bar, &SelectionBar::trashRequested, this,
             [this] { emit trashAssetsRequested(selectedCollectionAssets()); });
@@ -1064,6 +1069,16 @@ void ExplorePage::showPlace(const QString &city)
     openPlace(ImmichPlace{city, {}});
 }
 
+void ExplorePage::showMapArea(const QString &title, const QString &bbox)
+{
+    m_pendingCollectionTitle = title;
+    m_pendingPersonStyle = false;
+    showCollectionPage(title, tr("Loading photos…"), QStringLiteral("area"), bbox, {}, false);
+    setCrumbs({{tr("Map"), [this] { emit mapRequested(); }}}, title);
+    setChips({}, {});
+    m_client->loadCollectionAssets(QStringLiteral("area"), bbox, 1, effectiveCollectionSort());
+}
+
 void ExplorePage::openPlace(const ImmichPlace &place)
 {
     m_pendingCollectionTitle = place.city;
@@ -1389,7 +1404,8 @@ void ExplorePage::showCollectionPage(const QString &title, const QString &subtit
     m_restoreAllButton->setVisible(trash);
     m_emptyTrashButton->setVisible(trash);
     m_collectionSortButton->setVisible(filterKind != QStringLiteral("viewed"));
-    m_collectionShuffleButton->setVisible(!trash);
+    // Shuffling picks from search, which can't stay inside a map area.
+    m_collectionShuffleButton->setVisible(!trash && filterKind != QStringLiteral("area"));
     setPage(Page::Collection);
 }
 
@@ -1516,6 +1532,7 @@ void ExplorePage::showCollectionSelectionMenu(const QPoint &globalPos)
                        [bar, allFavorite] { emit bar->favoriteRequested(!allFavorite); });
         menu.addAction(archive ? tr("Move out of Archive") : tr("Move to Archive"), bar,
                        [bar, archive] { emit bar->archiveRequested(!archive); });
+        menu.addAction(tr("Set location…"), bar, &SelectionBar::locationRequested);
         menu.addSeparator();
         menu.addAction(tr("Move to trash"), bar, &SelectionBar::trashRequested);
     }
@@ -1707,6 +1724,9 @@ void ExplorePage::appendCollectionAssets(const QList<ImmichAsset> &assets)
                 [this](const ImmichAsset &asset) { openAsset(asset, AssetSource::Collection); });
         connect(tile, &MediaTile::infoRequested, this, [this](const ImmichAsset &asset) {
             openAsset(asset, AssetSource::Collection)->setInfoPanelVisible(true);
+        });
+        connect(tile, &MediaTile::locationRequested, this, [this](const ImmichAsset &asset) {
+            LocationDialog::editLocation(m_client, m_themeManager, QStringList{asset.id}, this);
         });
         connect(tile, &MediaTile::favoriteRequested, this,
                 [this](const ImmichAsset &asset, bool favorite) {
@@ -1953,6 +1973,9 @@ QList<AssetSort::Field> ExplorePage::collectionSortFields() const
             fields << Field::Viewed;
         return fields;
     }
+    // A map area comes from the timeline, which only orders by date.
+    if (kind == QStringLiteral("area"))
+        return {Field::TakenAt, Field::AddedAt};
     QList<Field> fields;
     if (kind == QStringLiteral("trash"))
         fields << Field::Deleted;
@@ -1972,7 +1995,8 @@ QList<AssetSort::Field> ExplorePage::collectionSortFields() const
 
 QString ExplorePage::collectionSortKey() const
 {
-    return m_collectionFilterValue.isEmpty()
+    // Map areas differ every time; they share one remembered sort.
+    return m_collectionFilterValue.isEmpty() || m_collectionFilterKind == QStringLiteral("area")
                ? m_collectionFilterKind
                : m_collectionFilterKind + u':' + m_collectionFilterValue;
 }
@@ -2149,6 +2173,7 @@ MediaViewerDialog *ExplorePage::openAsset(const ImmichAsset &asset, AssetSource 
     connect(viewer, &MediaViewerDialog::albumRequested, this, &ExplorePage::albumRequested);
     connect(viewer, &MediaViewerDialog::tagRequested, this, &ExplorePage::tagRequested);
     connect(viewer, &MediaViewerDialog::folderRequested, this, &ExplorePage::folderRequested);
+    connect(viewer, &MediaViewerDialog::mapAreaRequested, this, &ExplorePage::mapAreaRequested);
     if (source == AssetSource::Collection && m_collectionFilterKind == QStringLiteral("trash")) {
         viewer->setTrashMode(true);
         connect(viewer, &MediaViewerDialog::restoreRequested, this,

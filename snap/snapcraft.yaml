@@ -68,6 +68,11 @@ parts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DCMAKE_INSTALL_PREFIX=/usr
       - -DIMMICH_ENABLE_UPDATER=OFF
+      # MapLibre Native Qt built by .github/actions/maplibre/build.sh into the
+      # checkout (CI restores it from its cache), shipped inside the snap.
+      - -DIMMICH_ENABLE_MAP=ON
+      - -DIMMICH_BUNDLE_MAPLIBRE=ON
+      - -DCMAKE_PREFIX_PATH=$CRAFT_PART_SRC/.maplibre
       - -GNinja
     parse-info:
       - usr/share/metainfo/immich-desktop.metainfo.xml
@@ -77,6 +82,7 @@ parts:
       - ninja-build
       - pkg-config
       - libgl1-mesa-dev
+      - libqt6opengl6-dev
       - qt6-base-dev
       - qt6-base-dev-tools
       - qt6-tools-dev
@@ -93,6 +99,7 @@ parts:
       - libqt6widgets6t64
       - libqt6network6t64
       - libqt6opengl6t64
+      - libqt6openglwidgets6t64
       - libqt6dbus6t64
       - libqt6svg6
       - libqt6multimedia6

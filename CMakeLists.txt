@@ -22,6 +22,10 @@ set(IMMICH_GITHUB_REPO "hdmain/immich-desktop" CACHE STRING
 # Distribution packages usually manage updates and naming themselves.
 option(IMMICH_ENABLE_UPDATER "Check GitHub for new releases and offer to install them" ON)
 option(IMMICH_ENABLE_JXL "Decode JPEG XL thumbnails/previews with libjxl when available" ON)
+# Maps in the info panel and location picker; needs MapLibre Native Qt (QMapLibre).
+option(IMMICH_ENABLE_MAP "Show maps (requires MapLibre Native Qt)" OFF)
+# For packages that ship MapLibre with the app instead of depending on a system package.
+option(IMMICH_BUNDLE_MAPLIBRE "Install MapLibre Native Qt's libraries with the app" OFF)
 set(IMMICH_EXECUTABLE_NAME "immich" CACHE STRING "File name of the installed executable")
 set(IMMICH_BUILD_INFO "" CACHE STRING
     "Shown after the version, e.g. the package source or commit (\"AUR\", \"beta 1a2b3c4\")")
@@ -124,6 +128,8 @@ set(IMMICH_SOURCES
     src/ui/widgets/DayHeader.h
     src/ui/widgets/FlowLayout.cpp
     src/ui/widgets/FlowLayout.h
+    src/ui/widgets/LocationDialog.cpp
+    src/ui/widgets/LocationDialog.h
     src/ui/widgets/MediaTile.cpp
     src/ui/widgets/MediaTile.h
     src/ui/widgets/NoWheelComboBox.h
@@ -296,11 +302,33 @@ if(WIN32)
 endif()
 
 set_target_properties(immich PROPERTIES OUTPUT_NAME "${IMMICH_EXECUTABLE_NAME}")
+if(IMMICH_ENABLE_MAP)
+    find_package(QMapLibre REQUIRED COMPONENTS Widgets)
+    target_sources(immich_app PRIVATE
+        src/ui/pages/MapPage.cpp
+        src/ui/pages/MapPage.h
+        src/ui/widgets/MapView.cpp
+        src/ui/widgets/MapView.h
+        src/ui/widgets/PhotoMarkers.cpp
+        src/ui/widgets/PhotoMarkers.h)
+    target_link_libraries(immich_app PUBLIC QMapLibre::Widgets)
+    target_compile_definitions(immich_app PUBLIC IMMICH_HAVE_MAP)
+endif()
 if(NOT IMMICH_ENABLE_UPDATER)
     target_compile_definitions(immich_app PUBLIC IMMICH_UPDATER_DISABLED)
 endif()
 
 include(GNUInstallDirs)
+# Bundled MapLibre: on Windows next to immich.exe; elsewhere in a folder of its
+# own, found through the RPATH, so it can't clash with a system copy.
+set(IMMICH_PRIVATE_LIBDIR "${CMAKE_INSTALL_LIBDIR}/immich-desktop")
+if(IMMICH_ENABLE_MAP AND IMMICH_BUNDLE_MAPLIBRE)
+    install(IMPORTED_RUNTIME_ARTIFACTS QMapLibre::Core QMapLibre::Widgets
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        LIBRARY DESTINATION "${IMMICH_PRIVATE_LIBDIR}"
+    )
+    set_target_properties(immich PROPERTIES INSTALL_RPATH "$ORIGIN/../${IMMICH_PRIVATE_LIBDIR}")
+endif()
 install(TARGETS immich
     BUNDLE DESTINATION .
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
@@ -435,6 +463,10 @@ elseif(UNIX AND NOT APPLE)
     set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Immich Desktop Community")
     set(CPACK_DEBIAN_PACKAGE_SECTION "graphics")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+    # Bundled MapLibre is in the package itself, not a dependency. Relative to
+    # the package's staging folder, where dpkg-shlibdeps runs.
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS "usr/${IMMICH_PRIVATE_LIBDIR}")
 endif()
 
 include(CPack)

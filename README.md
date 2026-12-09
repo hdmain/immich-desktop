@@ -36,6 +36,8 @@
 - **Sorting & shuffle** - sort any grid by date taken or added, file size, rating (Immich 3.2+), search relevance, last viewed, or file name and type in folders; each view remembers its own order, albums follow their order in Immich, and Shuffle mixes any view
 - **Favorites** - add or remove favorites with the heart on a thumbnail or in the viewer (or F), or from the right-click menu
 - **Bulk actions** - select photos with the check circle, Ctrl/Shift-click, Shift+arrow keys, a day's header, or Ctrl+A, then open, download, favorite, archive, trash, delete, or restore them together; downloads show progress, can be cancelled, and ask what to do when a file name is taken
+- **Locations** - set or fix where photos were taken from the info panel, a thumbnail, or a selection: search for a place or paste coordinates, and reset a photo to its original location
+- **Map** - every geotagged photo on a map in your theme's colours; click a spot to see its photos as a timeline, and the info panel shows where a photo was taken with nearby photos to wander to (builds with [MapLibre Native Qt](https://github.com/maplibre/maplibre-native-qt), see `IMMICH_ENABLE_MAP`)
 - **Search** - find photos and videos across your library
 - **Folder Sync** - watch multiple local folders and auto-upload new photos/videos to Immich (Windows, macOS, Linux); add another folder with **+**
   - Optional **local-network only** mode: upload only when your Immich Local URL is reachable
@@ -89,7 +91,7 @@ Snap Store ships `amd64` and `arm64`.
 
 1. Install Immich Desktop from Snap, the Arch Linux AUR, or a [GitHub release](https://github.com/hdmain/immich-desktop/releases/latest).
 2. Open the app and go to **Settings → Immich Server**.
-3. Enter your Immich server URL and an **API key** — not your Immich email/password or OAuth session. Immich's web UI still signs in with those; this desktop client uses API keys. Create one in Immich: profile picture → **Account Settings** → **API Keys** → **New API Key** (copy the secret when shown; it is only displayed once). Grant permissions such as `user.read`, `asset.read`, `asset.view`, `asset.upload`, `asset.download`, `asset.delete`, and `person.read`, plus optionally `album.read`, `tag.read` and `folder.read` for the Albums, Tags and Folders sections in the sidebar (`album.read` also lists a photo's albums in the info panel), `asset.update` to add or remove favorites and move photos to or out of the archive, `album.update` to save an album's order back to Immich, `albumAsset.create` so Folder Sync can put uploads into an album, and `activity.read` to sort shared albums by recent likes and comments. Optionally set a **Local URL** for LAN use.
+3. Enter your Immich server URL and an **API key** — not your Immich email/password or OAuth session. Immich's web UI still signs in with those; this desktop client uses API keys. Create one in Immich: profile picture → **Account Settings** → **API Keys** → **New API Key** (copy the secret when shown; it is only displayed once). Grant permissions such as `user.read`, `asset.read`, `asset.view`, `asset.upload`, `asset.download`, `asset.delete`, and `person.read`, plus optionally `album.read`, `tag.read` and `folder.read` for the Albums, Tags and Folders sections in the sidebar (`album.read` also lists a photo's albums in the info panel), `asset.update` to add or remove favorites, move photos to or out of the archive, and set their location, `map.read` for the Map page, `album.update` to save an album's order back to Immich, `albumAsset.create` so Folder Sync can put uploads into an album, and `activity.read` to sort shared albums by recent likes and comments. Optionally set a **Local URL** for LAN use.
 4. Test the connection, save, then browse **Library** or **Explore**.
 5. (Optional) Open **Settings → Folder Sync**, choose folders with the system file picker (use **+** to add more), optionally pick an Immich album per folder, enable watching, and turn on **Upload only when Immich is available on the local network** if you only want uploads over LAN. Drop photos or videos into those folders; they appear in Library with sync status badges and upload when allowed. Each folder has its own Browse, Open folder, and Remove controls.
 
@@ -127,6 +129,8 @@ Plans can shift, track progress and ideas in
 - Sidebar sections for people, favorites, archive, albums, tags, folders, and trash (view-only for now)
 - Favorites: add or remove from the viewer, a thumbnail's heart, or the right-click menu
 - Bulk actions: multi-select open, download (with progress and Cancel), favorite, archive, trash, delete, and restore
+- Locations: set where photos were taken from the info panel, thumbnails, or a selection, with reset to the original
+- Maps (with MapLibre): a Map page with photo markers and area timelines, and a map in the info panel
 - Sorting per view (date taken/added, size, rating, relevance, folder file orders), Shuffle, and a local Recently viewed list (can be turned off)
 - Explore: people and places as in-page galleries (Library-style person/place views)
 - Folder Sync: multiple watched local folders, LAN-only upload option, unsaved/saving/error badges in Library
@@ -201,7 +205,10 @@ _Auto-generated from `translations/immich_*.ts`. Run `python tools/update_transl
 
 Requires CMake 3.21+ and Qt 6.2+ (Core, Gui, Widgets, Network, Svg, Multimedia, LinguistTools). Install
 `qt6-imageformats` (or your distro's equivalent) at runtime so WebP thumbnails can be decoded. Optional
-`libjxl` / `libjxl-dev` enables JPEG XL thumbnail and preview decoding (Immich may serve JXL).
+`libjxl` / `libjxl-dev` enables JPEG XL thumbnail and preview decoding (Immich may serve JXL). Optional
+[MapLibre Native Qt](https://github.com/maplibre/maplibre-native-qt) 3.0+ (Arch Linux: `maplibre-native-qt`)
+adds the maps, with `-DIMMICH_ENABLE_MAP=ON`. Elsewhere, `.github/actions/maplibre/build.sh 3.0.0 "$PWD/.maplibre"`
+builds it, then pass `-DCMAKE_PREFIX_PATH="$PWD/.maplibre"` (CI does this, cached, for every package).
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -215,6 +222,8 @@ Options for distribution packages:
 | --- | --- | --- |
 | `IMMICH_ENABLE_UPDATER` | `ON` | Built-in update checks and installs; turn off when a package manager handles updates |
 | `IMMICH_ENABLE_JXL` | `ON` | Decode JPEG XL with libjxl when the library is found at configure time |
+| `IMMICH_ENABLE_MAP` | `OFF` | Maps (Map page, info panel, location picker) with MapLibre Native Qt; without it, locations are set by place search or coordinates |
+| `IMMICH_BUNDLE_MAPLIBRE` | `OFF` | Install MapLibre's libraries with the app, for packages that ship it instead of depending on a system package |
 | `IMMICH_EXECUTABLE_NAME` | `immich` | Name of the installed executable (the `.desktop` file follows it) |
 | `IMMICH_BUILD_INFO` | empty | Shown after the version, e.g. `AUR` or `beta 1a2b3c4` → "v0.2.6 (AUR)" |
 

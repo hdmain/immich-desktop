@@ -91,8 +91,10 @@ signals:
     void albumRequested(const Aurora::ImmichAlbum &album);
     void tagRequested(const Aurora::ImmichTag &tag);
     void folderRequested(const QString &path, const QString &title);
+    void mapAreaRequested(const QString &title, const QString &bbox);
     // Show everything recently added: the Library, sorted by date added.
     void recentlyAddedRequested();
+    void mapRequested();
 
     void sectionShown(Aurora::BrowseSection section, const QString &itemValue,
                       const QString &title);
@@ -104,6 +106,8 @@ public slots:
     void showSection(Aurora::BrowseSection section);
     void showPerson(const Aurora::ImmichPerson &person);
     void showPlace(const QString &city);
+    // bbox: west,south,east,north
+    void showMapArea(const QString &title, const QString &bbox);
     void showAlbum(const Aurora::ImmichAlbum &album);
     void showTag(const Aurora::ImmichTag &tag);
     void showFolder(const QString &path, const QString &title);

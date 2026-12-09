@@ -36,6 +36,16 @@ jobs:
           modules: qtimageformats qtmultimedia
           cache: true
 
+      - name: MapLibre Native Qt (maps)
+        id: maplibre
+        uses: ./.github/actions/maplibre
+        with:
+          qt: "6.8.3-msvc2022"
+
+      - name: Find MapLibre's DLLs when testing
+        shell: bash
+        run: echo "${{ steps.maplibre.outputs.prefix }}/bin" >> "$GITHUB_PATH"
+
       - name: Install installer toolchains
         shell: powershell
         run: |
@@ -51,7 +61,10 @@ jobs:
 
       - name: Configure
         shell: powershell
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+        run: >-
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          -DIMMICH_ENABLE_MAP=ON -DIMMICH_BUNDLE_MAPLIBRE=ON
+          "-DCMAKE_PREFIX_PATH=${{ steps.maplibre.outputs.prefix }}"
 
       - name: Build
         shell: powershell
@@ -214,6 +227,7 @@ jobs:
             file \
             libfuse2 \
             libgl1-mesa-dev \
+            libqt6opengl6-dev \
             libqt6svg6-dev \
             ninja-build \
             patchelf \
@@ -228,8 +242,17 @@ jobs:
             libjxl-dev \
             wget
 
+      - name: MapLibre Native Qt (maps)
+        id: maplibre
+        uses: ./.github/actions/maplibre
+        with:
+          qt: "6.4-ubuntu24.04"
+
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DIMMICH_ENABLE_MAP=ON -DIMMICH_BUNDLE_MAPLIBRE=ON
+          "-DCMAKE_PREFIX_PATH=${{ steps.maplibre.outputs.prefix }}"
 
       - name: Build
         run: cmake --build build --parallel
@@ -257,6 +280,8 @@ jobs:
             "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${LINUXDEPLOY_ARCH}.AppImage"
           chmod +x "linuxdeploy-${LINUXDEPLOY_ARCH}.AppImage" "linuxdeploy-plugin-qt-${LINUXDEPLOY_ARCH}.AppImage"
           export PATH="$PWD:$PATH"
+          # Bundled MapLibre's libraries need each other; let linuxdeploy find them.
+          export LD_LIBRARY_PATH="$PWD/AppDir/usr/lib/immich-desktop${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           if [ -x /usr/lib/qt6/bin/qmake ]; then
             export QMAKE=/usr/lib/qt6/bin/qmake
           fi
@@ -301,6 +326,13 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
+      # Same Qt as the Linux packages (Ubuntu 24.04 / core24), so the same cache.
+      # snapcraft.yaml builds against it from the checkout (.maplibre).
+      - name: MapLibre Native Qt (maps)
+        uses: ./.github/actions/maplibre
+        with:
+          qt: "6.4-ubuntu24.04"
 
       # Build on the runner (no LXD). Needs the Snap Store for snapcraft and
       # later for core24 / gnome / gtk-common-themes. On main/PRs, a Store

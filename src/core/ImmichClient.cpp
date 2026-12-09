@@ -316,6 +316,8 @@ QUrlQuery collectionTimelineQuery(const QString &kind, const QString &value)
         query.addQueryItem(QStringLiteral("visibility"), QStringLiteral("archive"));
     else if (kind == QStringLiteral("trash"))
         query.addQueryItem(QStringLiteral("isTrashed"), QStringLiteral("true"));
+    else if (kind == QStringLiteral("area")) // west,south,east,north from the map (3.0+).
+        query.addQueryItem(QStringLiteral("bbox"), value);
     return query;
 }
 
@@ -426,6 +428,9 @@ ImmichClient::ImmichClient(QObject *parent)
         QTimer::singleShot(0, this, &ImmichClient::probeReachability);
         QTimer::singleShot(2000, this, &ImmichClient::processUploadQueue);
         QTimer::singleShot(0, this, &ImmichClient::loadServerVersion);
+#ifdef IMMICH_HAVE_MAP
+        QTimer::singleShot(0, this, &ImmichClient::loadServerConfig); // Map styles.
+#endif
     }
 }
 
@@ -455,6 +460,38 @@ void ImmichClient::loadServerVersion()
             emit serverVersionChanged();
         }
     });
+}
+
+void ImmichClient::loadServerConfig()
+{
+    if (!isConfigured())
+        return;
+    QNetworkRequest request = authenticatedRequest(apiUrl(QStringLiteral("/server/config")));
+    request.setRawHeader("Accept", "application/json");
+    auto *reply = m_network->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError)
+            return;
+        const QJsonObject object = QJsonDocument::fromJson(reply->readAll()).object();
+        const QString light = object.value(QStringLiteral("mapLightStyleUrl")).toString();
+        const QString dark = object.value(QStringLiteral("mapDarkStyleUrl")).toString();
+        if (light != m_mapLightStyleUrl || dark != m_mapDarkStyleUrl) {
+            m_mapLightStyleUrl = light;
+            m_mapDarkStyleUrl = dark;
+            emit mapStyleChanged();
+        }
+    });
+}
+
+QString ImmichClient::mapStyleUrl(bool dark) const
+{
+    const QString configured = dark ? m_mapDarkStyleUrl : m_mapLightStyleUrl;
+    if (!configured.isEmpty())
+        return configured;
+    // Immich's defaults, for servers that haven't answered (yet).
+    return dark ? QStringLiteral("https://tiles.immich.cloud/v1/style/dark.json")
+                : QStringLiteral("https://tiles.immich.cloud/v1/style/light.json");
 }
 
 ImmichClient::~ImmichClient()
@@ -1358,6 +1395,8 @@ void ImmichClient::loadCollectionAssets(const QString &kind, const QString &valu
         });
     } else if (kind == QStringLiteral("folder"))
         loadAssetsForFolder(value, sort);
+    else if (kind == QStringLiteral("area")) // Only the timeline can filter by area.
+        loadCollectionTimeline(kind, value, page, sort);
     else if (sort.field == AssetSort::Field::AddedAt && canSortByDateAdded(kind))
         loadCollectionTimeline(kind, value, page, sort);
     else if (sort.field == AssetSort::Field::Activity && kind == QStringLiteral("album"))
@@ -2959,6 +2998,133 @@ void ImmichClient::setFavorite(const QStringList &assetIds, bool favorite)
         else
             emit favoritesChanged(ids, favorite);
         reply->deleteLater();
+    });
+}
+
+void ImmichClient::setLocation(const QStringList &assetIds, double latitude, double longitude)
+{
+    if (!ensureConfigured(tr("Location")))
+        return;
+
+    QStringList ids;
+    QJsonArray idArray;
+    for (const QString &id : assetIds) {
+        const QString trimmed = id.trimmed();
+        if (isValidImmichId(trimmed)) {
+            ids.append(trimmed);
+            idArray.append(trimmed);
+        }
+    }
+    if (ids.isEmpty())
+        return;
+
+    QJsonObject body;
+    body.insert(QStringLiteral("ids"), idArray);
+    body.insert(QStringLiteral("latitude"), latitude);
+    body.insert(QStringLiteral("longitude"), longitude);
+
+    QNetworkRequest request = authenticatedRequest(apiUrl(QStringLiteral("/assets")));
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    request.setRawHeader("Accept", "application/json");
+    auto *reply = m_network->put(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, ids, latitude, longitude] {
+        const QByteArray body = reply->readAll();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 403)
+            emit locationFailed(
+                ids, tr("Changing the location needs the asset.update permission on your API key."));
+        else if (reply->error() != QNetworkReply::NoError)
+            emit locationFailed(ids, errorMessage(reply, body));
+        else {
+            m_mapMarkersFresh = false; // Photos moved; the next map fetches again.
+            emit locationChanged(ids, latitude, longitude);
+        }
+        reply->deleteLater();
+    });
+}
+
+void ImmichClient::searchPlaces(const QString &name)
+{
+    if (!isConfigured() || name.trimmed().isEmpty())
+        return;
+    QUrl url = apiUrl(QStringLiteral("/search/places"));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("name"), name.trimmed());
+    url.setQuery(query);
+    QNetworkRequest request = authenticatedRequest(url);
+    request.setRawHeader("Accept", "application/json");
+    auto *reply = m_network->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, name] {
+        reply->deleteLater();
+        const QByteArray body = reply->readAll();
+        if (reply->error() != QNetworkReply::NoError) {
+            emit placesSearchFailed(name, errorMessage(reply, body));
+            return;
+        }
+        QList<ImmichPlaceMatch> places;
+        for (const QJsonValue &value : QJsonDocument::fromJson(body).array()) {
+            const QJsonObject object = value.toObject();
+            ImmichPlaceMatch place;
+            place.name = object.value(QStringLiteral("name")).toString();
+            QStringList region;
+            for (const char *key : {"admin2name", "admin1name"}) {
+                const QString part = object.value(QLatin1String(key)).toString();
+                if (!part.isEmpty() && part != place.name && !region.contains(part))
+                    region << part;
+            }
+            place.region = region.join(QStringLiteral(", "));
+            place.latitude = object.value(QStringLiteral("latitude")).toDouble();
+            place.longitude = object.value(QStringLiteral("longitude")).toDouble();
+            places.append(place);
+        }
+        emit placesFound(name, places);
+    });
+}
+
+void ImmichClient::loadMapMarkers(bool favoritesOnly, bool includeArchived)
+{
+    if (!ensureConfigured(tr("Map")))
+        return;
+    QUrl url = apiUrl(QStringLiteral("/map/markers"));
+    QUrlQuery query;
+    if (favoritesOnly)
+        query.addQueryItem(QStringLiteral("isFavorite"), QStringLiteral("true"));
+    if (includeArchived)
+        query.addQueryItem(QStringLiteral("isArchived"), QStringLiteral("true"));
+    url.setQuery(query);
+    QNetworkRequest request = authenticatedRequest(url);
+    request.setRawHeader("Accept", "application/json");
+    auto *reply = m_network->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, favoritesOnly, includeArchived] {
+        reply->deleteLater();
+        const QByteArray body = reply->readAll();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 403) {
+            emit mapMarkersFailed(tr("The map needs the map.read permission on your API key."));
+            return;
+        }
+        if (reply->error() != QNetworkReply::NoError) {
+            emit mapMarkersFailed(errorMessage(reply, body));
+            return;
+        }
+        QList<ImmichMapMarker> markers;
+        const QJsonArray array = QJsonDocument::fromJson(body).array();
+        markers.reserve(array.size());
+        for (const QJsonValue &value : array) {
+            const QJsonObject object = value.toObject();
+            ImmichMapMarker marker;
+            marker.id = object.value(QStringLiteral("id")).toString();
+            marker.latitude = object.value(QStringLiteral("lat")).toDouble();
+            marker.longitude = object.value(QStringLiteral("lon")).toDouble();
+            marker.city = object.value(QStringLiteral("city")).toString();
+            if (!marker.id.isEmpty())
+                markers.append(marker);
+        }
+        if (!favoritesOnly && !includeArchived) {
+            m_mapMarkers = markers;
+            m_mapMarkersFresh = true;
+        }
+        emit mapMarkersLoaded(markers, favoritesOnly, includeArchived);
     });
 }
 

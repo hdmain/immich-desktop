@@ -93,6 +93,22 @@ struct ImmichPlace {
     ImmichAsset sampleAsset;
 };
 
+// A geotagged photo on the map (Immich's /map/markers).
+struct ImmichMapMarker {
+    QString id;
+    double latitude = 0.0;
+    double longitude = 0.0;
+    QString city;
+};
+
+// A match from Immich's place search (its GeoNames city list).
+struct ImmichPlaceMatch {
+    QString name;
+    QString region; // State or region and the level below it, when known.
+    double latitude = 0.0;
+    double longitude = 0.0;
+};
+
 struct ImmichExploreData {
     QList<ImmichPerson> people;
     QList<ImmichPlace> places;

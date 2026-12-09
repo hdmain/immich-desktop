@@ -41,6 +41,7 @@ private:
     QComboBox *m_themeCombo;
     QComboBox *m_iconPackCombo = nullptr;
     QCheckBox *m_minimalistUi = nullptr;
+    QCheckBox *m_themedMaps = nullptr;
     QLabel *m_iconPreview = nullptr;
     QCheckBox *m_closeToTray;
     QCheckBox *m_autoStart;

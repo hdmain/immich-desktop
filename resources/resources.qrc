@@ -57,6 +57,7 @@
         <file alias="icons/tabler/image.svg">icons/tabler/image.svg</file>
         <file alias="icons/tabler/info.svg">icons/tabler/info.svg</file>
         <file alias="icons/tabler/map-pin.svg">icons/tabler/map-pin.svg</file>
+        <file alias="icons/tabler/pencil.svg">icons/tabler/pencil.svg</file>
         <file alias="icons/tabler/tag.svg">icons/tabler/tag.svg</file>
         <file alias="icons/tabler/heart.svg">icons/tabler/heart.svg</file>
         <file alias="icons/tabler/arrow-up.svg">icons/tabler/arrow-up.svg</file>
@@ -110,6 +111,7 @@
         <file alias="icons/bootstrap/image.svg">icons/bootstrap/image.svg</file>
         <file alias="icons/bootstrap/info.svg">icons/bootstrap/info.svg</file>
         <file alias="icons/bootstrap/map-pin.svg">icons/bootstrap/map-pin.svg</file>
+        <file alias="icons/bootstrap/pencil.svg">icons/bootstrap/pencil.svg</file>
         <file alias="icons/bootstrap/tag.svg">icons/bootstrap/tag.svg</file>
         <file alias="icons/bootstrap/heart.svg">icons/bootstrap/heart.svg</file>
         <file alias="icons/bootstrap/arrow-up.svg">icons/bootstrap/arrow-up.svg</file>
@@ -160,6 +162,7 @@
         <file alias="icons/image.svg">icons/image.svg</file>
         <file alias="icons/info.svg">icons/info.svg</file>
         <file alias="icons/map-pin.svg">icons/map-pin.svg</file>
+        <file alias="icons/pencil.svg">icons/pencil.svg</file>
         <file alias="icons/tag.svg">icons/tag.svg</file>
         <file alias="icons/heart.svg">icons/heart.svg</file>
         <file alias="icons/arrow-up.svg">icons/arrow-up.svg</file>
