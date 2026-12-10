@@ -909,6 +909,9 @@ void LibraryPage::kickTimelineBucketFetches()
 
 int LibraryPage::remainingIndexedAssetCount() const
 {
+    // Paged lists don't use the timeline's month index.
+    if (m_searchActive || listSortActive() || m_shuffled)
+        return 0;
     int remaining = 0;
     for (int i = m_flushedBucketCount; i < m_monthBuckets.size(); ++i)
         remaining += m_monthBuckets.at(i).count;
