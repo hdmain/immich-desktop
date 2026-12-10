@@ -12,6 +12,7 @@
 #include <QWidget>
 
 #include <functional>
+#include <optional>
 
 class QDragEnterEvent;
 class QComboBox;
@@ -222,6 +223,7 @@ private:
     bool hasMoreToLoad() const;
     void jumpToDate(const QDate &day);
     void scrollToPendingDate();
+    void restoreTimeline();
 
     QList<YearSummary> computeYearSummaries() const;
     void buildYearGrid();
@@ -330,6 +332,14 @@ private:
     QDate m_pendingScrollToDate;
     QDate m_pendingDay;
     bool m_reloadOnShow = false;
+    struct TimelineSnapshot {
+        QList<ImmichAsset> assets;
+        QList<TimeBucketInfo> buckets;
+        int flushedBuckets = 0;
+        int scroll = 0;
+    };
+    std::optional<TimelineSnapshot> m_timelineSnapshot;
+    int m_restoreScroll = -1;
 
     // Year grid state.
     QList<YearSummary> m_yearSummaries;
