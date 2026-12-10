@@ -223,6 +223,7 @@ private:
     bool hasMoreToLoad() const;
     void jumpToDate(const QDate &day);
     void scrollToPendingDate();
+    void updateSearchStatus();
     void restoreTimeline();
 
     QList<YearSummary> computeYearSummaries() const;
@@ -276,6 +277,7 @@ private:
     QDateEdit *m_searchDateFrom = nullptr;
     QDateEdit *m_searchDateTo = nullptr;
     QJsonObject m_searchOptions;
+    int m_searchTotal = -1;
     bool m_searchActive = false;
     bool m_searchActivated = false;
     bool m_resettingSearchOptions = false;

@@ -1181,6 +1181,33 @@ void ImmichClient::searchAssets(int page, int pageSize, bool pollOnly, const QSt
             body.insert(QStringLiteral("cursor"), m_searchCursors.value(QStringLiteral("library")));
     }
 
+    // Immich's count ignores file names and paths.
+    const bool countable = filteredSearch && !smartSearch && page <= 1 &&
+                           mode != QStringLiteral("originalFileName") &&
+                           mode != QStringLiteral("originalPath");
+    if (countable) {
+        QJsonObject statistics = filters;
+        if (!trimmedQuery.isEmpty())
+            statistics.insert(mode, trimmedQuery);
+        QNetworkRequest request = authenticatedRequest(apiUrl(QStringLiteral("/search/statistics")));
+        request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        request.setRawHeader("Accept", "application/json");
+        auto *countReply =
+            m_network->post(request, QJsonDocument(statistics).toJson(QJsonDocument::Compact));
+        connect(countReply, &QNetworkReply::finished, this,
+                [this, countReply, trimmedQuery, generation] {
+                    countReply->deleteLater();
+                    if (countReply->error() != QNetworkReply::NoError ||
+                        generation != m_searchGeneration)
+                        return;
+                    const QJsonObject object =
+                        QJsonDocument::fromJson(countReply->readAll()).object();
+                    if (object.contains(QStringLiteral("total")))
+                        emit searchTotalLoaded(trimmedQuery,
+                                               object.value(QStringLiteral("total")).toInt());
+                });
+    }
+
     const QString endpoint = smartSearch ? QStringLiteral("/search/smart")
                                          : QStringLiteral("/search/metadata");
     QNetworkRequest searchRequest = authenticatedRequest(apiUrl(endpoint));

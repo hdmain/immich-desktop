@@ -639,6 +639,13 @@ LibraryPage::LibraryPage(ThemeManager *themeManager, ImmichClient *client,
         applySearch();
     });
     connect(m_client, &ImmichClient::assetsLoaded, this, &LibraryPage::showAssets);
+    connect(m_client, &ImmichClient::searchTotalLoaded, this,
+            [this](const QString &query, int total) {
+                if (!m_searchActive || query != m_searchQuery)
+                    return;
+                m_searchTotal = total;
+                updateSearchStatus();
+            });
     connect(m_client, &ImmichClient::timelineBucketsLoaded,
             this, &LibraryPage::handleTimelineBucketsLoaded);
     connect(m_client, &ImmichClient::timelineBucketLoaded,
@@ -1023,6 +1030,7 @@ void LibraryPage::applySearch()
     if (query == m_searchQuery && options == m_searchOptions)
         return;
     m_searchQuery = query;
+    m_searchTotal = -1;
     m_searchOptions = options;
     QJsonObject filters = options;
     filters.remove(QStringLiteral("mode"));
@@ -1621,8 +1629,7 @@ void LibraryPage::showAssets(const QList<ImmichAsset> &assets, const QString &ne
     m_autoRefreshPending = false;
     m_refreshButton->setEnabled(true);
     if (m_searchActive) {
-        m_status->setText(m_searchQuery.isEmpty() ? tr("%n filtered result(s)", nullptr, timelineItemCount())
-            : tr("%n result(s) for “%1”", nullptr, timelineItemCount()).arg(m_searchQuery));
+        updateSearchStatus();
     } else if (fromCache) {
         m_status->setText(tr("%n cached item(s) · offline", nullptr, timelineItemCount()));
     } else {
@@ -1632,6 +1639,25 @@ void LibraryPage::showAssets(const QList<ImmichAsset> &assets, const QString &ne
     scheduleLayout();
     updateEmptyState();
     updateAutoCheckTimer();
+}
+
+void LibraryPage::updateSearchStatus()
+{
+    const bool contextSearch = !m_searchQuery.isEmpty() &&
+                               m_searchOptions.value(QStringLiteral("mode")).toString().isEmpty();
+    if (contextSearch) {
+        // It ranks the whole library, so there's no number of hits.
+        m_status->setText(tr("Best matches for “%1”").arg(m_searchQuery));
+        return;
+    }
+    const int count = m_searchTotal >= 0 ? m_searchTotal : timelineItemCount();
+    if (m_searchTotal < 0 && !m_nextPage.isEmpty()) {
+        m_status->setText(m_searchQuery.isEmpty() ? tr("%n+ filtered results", nullptr, count)
+            : tr("%n+ results for “%1”", nullptr, count).arg(m_searchQuery));
+    } else {
+        m_status->setText(m_searchQuery.isEmpty() ? tr("%n filtered result(s)", nullptr, count)
+            : tr("%n result(s) for “%1”", nullptr, count).arg(m_searchQuery));
+    }
 }
 
 void LibraryPage::appendAssetsToTimeline(const QList<ImmichAsset> &assets)
