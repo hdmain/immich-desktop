@@ -3,12 +3,15 @@
 #include "core/AppSettings.h"
 #include "core/ImmichTypes.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QThreadPool>
 
+class QFileInfo;
 class QFileSystemWatcher;
 class QTimer;
 
@@ -48,7 +51,6 @@ signals:
     void pendingLibraryAssetsChanged();
 
 private slots:
-    void handleDirectoryChanged(const QString &path);
     void handleUploadProgress(const QString &filePath, qint64 bytesSent, qint64 bytesTotal);
     void handleAssetUploaded(const QString &filePath, const QString &assetId, bool duplicate);
     void handleUploadFailed(const QString &filePath, const QString &message);
@@ -58,34 +60,38 @@ private slots:
     void handleOnlineChanged(bool online);
     void handleConfigurationChanged(bool configured);
     void handleActiveEndpointChanged(bool usingLocal, const QString &activeUrl);
-    void processStableFiles();
-    void periodicScan();
 
 private:
     struct PendingFile {
-        qint64 size = -1;
+        QString fingerprint;
         qint64 stableSinceMs = 0;
     };
+    struct ScanResult {
+        QSet<QString> directories;
+        QString missingRoot;
+        QList<ImmichAsset> assets;
+        QHash<QString, QString> fingerprints;
+    };
 
-    static bool isMediaFile(const QString &path);
+    static bool isMediaFile(const QFileInfo &info);
     static bool isVideoFile(const QString &path);
-    static QString fingerprint(const QString &path);
+    static QString fingerprint(const QFileInfo &info);
     static QString localAssetId(const QString &path);
-    static ImmichAsset assetFromLocalFile(const QString &path);
+    static ImmichAsset assetFromLocalFile(const QFileInfo &info);
     bool isUnderSyncFolder(const QString &path) const;
     QString albumIdForPath(const QString &path) const;
-    bool alreadySynced(const QString &path) const;
     bool canUploadNow() const;
     void markSynced(const QString &path);
     void markError(const QString &path, const QString &message);
     void loadSyncedState();
-    void saveSyncedState() const;
-    void rebuildWatcher();
-    void enqueueReadyFiles(const QStringList &paths);
+    void saveSyncedState();
+    void resetScanning();
+    void updateWatcher(const QSet<QString> &directories);
+    static ScanResult scanFolders(const QStringList &roots, const QHash<QString, QString> &synced);
+    void applyScan(ScanResult result, qint64 startedAt);
     void refreshStatus();
     void setStatus(FolderSyncUiStatus status, const QString &message);
     void publishLibraryPending();
-    QStringList collectMediaFiles() const;
 
     ImmichClient *m_client = nullptr;
     QString m_stateFilePath;
@@ -94,11 +100,20 @@ private:
     QFileSystemWatcher *m_watcher = nullptr;
     QTimer *m_scanTimer = nullptr;
     QTimer *m_stabilityTimer = nullptr;
+    QTimer *m_changeTimer = nullptr;
+    QThreadPool m_worker;
+    QElapsedTimer m_scanClock;
+    quint64 m_scanGeneration = 0;
+    bool m_scanning = false;
+    bool m_scanAgain = false;
+    QString m_missingRoot;
+    QList<ImmichAsset> m_folderAssets;
     QHash<QString, PendingFile> m_pending;
     QSet<QString> m_queued;
     // Uploaded assets waiting to be attached to a sync-folder album.
     QHash<QString, QString> m_pendingAlbumByAssetId;
     QHash<QString, QString> m_syncedFingerprints;
+    int m_syncedCount = 0;
     QHash<QString, QString> m_errors;
     QList<ImmichAsset> m_libraryPending;
     FolderSyncUiStatus m_uiStatus = FolderSyncUiStatus::Disabled;

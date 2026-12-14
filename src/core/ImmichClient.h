@@ -263,13 +263,18 @@ private:
                         ImageSource source = ImageSource::CacheOrServer,
                         FetchPriority fetchPriority = FetchPriority::Normal);
     void prefetchLibraryPage(int page);
-    void queuePrefetchThumbnail(const QString &assetId);
+    void checkPrefetchPage(int page, const QByteArray &body, bool offline);
+    void pumpThumbnailPrefetch();
     void notePrefetchThumbnailDone(const QString &assetId, bool downloaded);
     void emitPrefetchProgress();
     void finishExploreLoad(bool peopleDone, bool exploreDone, const QString &error);
-    bool emitCachedLibrary(const QString &query);
+    void loadCachedLibrary(quint64 generation, const QString &failure);
+    void replaceLibraryCache(const QList<ImmichAsset> &assets);
     bool emitCachedExplore();
     QImage decodeImage(const QByteArray &bytes, int maximumDimension) const;
+    void decodePersonThumbnail(const QString &personId, const QByteArray &body, bool fromDisk);
+    void fetchPersonThumbnail(const QString &personId);
+    QList<ImmichAsset> &viewHistory() const;
     void ensureStreamServer();
     void processUploadQueue();
     bool startUpload(const QString &filePath);
@@ -309,13 +314,15 @@ private:
     OfflineStore m_offlineStore;
     UploadQueueStore m_uploadQueueStore;
     QThreadPool m_imagePool;
+    // Serialize library and history changes, including clears, across profile teardown.
+    QThreadPool m_offlinePool;
+    mutable QHash<QString, QList<ImmichAsset>> m_viewHistory;
     QTimer *m_endpointProbeTimer;
     QTimer *m_reachabilityTimer;
     // Offline-cache merges are batched: rewriting the whole cache for each of
     // hundreds of timeline months made Library loading quadratic.
     QTimer *m_cacheFlushTimer;
     QList<ImmichAsset> m_pendingCacheAssets;
-    bool m_cacheFlushBusy = false;
     QHash<QString, int> m_pendingImages; // Key -> priority of the queued job.
     int m_imageRequestSerial = 0; // Later server fetches run first.
     QSet<QString> m_pendingPersonImages;
@@ -359,10 +366,12 @@ private:
     bool m_exploreDataPending = false;
     QString m_exploreError;
     bool m_prefetchActive = false;
+    quint64 m_prefetchGeneration = 0;
     bool m_prefetchListingDone = false;
     int m_prefetchTotal = 0;
     int m_prefetchDownloaded = 0;
     int m_prefetchSkipped = 0;
+    QStringList m_prefetchWaiting;
     QSet<QString> m_prefetchPending;
 };
 

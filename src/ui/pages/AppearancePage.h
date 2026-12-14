@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QThreadPool>
 #include <QWidget>
 
 class QCheckBox;
@@ -50,6 +51,7 @@ private:
     QCheckBox *m_compactGrid;
     QCheckBox *m_rememberViewed;
     QLabel *m_cacheSizeLabel;
+    QThreadPool m_cacheSizePool;
     QLabel *m_prefetchStatus = nullptr;
     QPushButton *m_prefetchButton = nullptr;
 };

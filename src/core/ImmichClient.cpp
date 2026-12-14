@@ -225,6 +225,15 @@ QList<ImmichAsset> assetsFromBucketBody(const QByteArray &body, bool timelineOnl
     return assets;
 }
 
+QByteArray encodeThumbnail(const QImage &image)
+{
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    if (buffer.open(QIODevice::WriteOnly))
+        image.save(&buffer, "JPG", 82);
+    return bytes;
+}
+
 bool isValidImmichId(const QString &id)
 {
     static const QRegularExpression pattern(
@@ -405,6 +414,7 @@ ImmichClient::ImmichClient(QObject *parent)
     , m_cacheFlushTimer(new QTimer(this))
 {
     m_imagePool.setMaxThreadCount(4);
+    m_offlinePool.setMaxThreadCount(1);
     m_rememberViewed = AppSettings().loadTimeline().rememberViewed;
     m_cacheFlushTimer->setSingleShot(true);
     m_cacheFlushTimer->setInterval(2000);
@@ -541,7 +551,9 @@ ImmichClient::~ImmichClient()
             reply->abort();
         }
     }
+    m_imagePool.clear();
     m_imagePool.waitForDone();
+    m_offlinePool.waitForDone();
 }
 
 QString ImmichClient::normalizeServerUrl(QString url)
@@ -668,26 +680,10 @@ void ImmichClient::flushLibraryCache()
     m_cacheFlushTimer->stop();
     if (m_pendingCacheAssets.isEmpty())
         return;
-    if (m_cacheFlushBusy) {
-        // Another merge is still writing; retry after it finishes.
-        m_cacheFlushTimer->start();
-        return;
-    }
-    m_cacheFlushBusy = true;
     const QString serverUrl = m_connection.serverUrl;
     const QList<ImmichAsset> assets = std::exchange(m_pendingCacheAssets, {});
-    // Rewriting the offline library JSON on the UI thread froze scrolling when
-    // months were still arriving; do it on the image worker pool instead.
-    m_imagePool.start([this, serverUrl, assets] {
+    m_offlinePool.start([this, serverUrl, assets] {
         m_offlineStore.mergeLibrary(serverUrl, assets);
-        QMetaObject::invokeMethod(
-            this,
-            [this] {
-                m_cacheFlushBusy = false;
-                if (!m_pendingCacheAssets.isEmpty())
-                    m_cacheFlushTimer->start();
-            },
-            Qt::QueuedConnection);
     });
 }
 
@@ -725,6 +721,7 @@ void ImmichClient::setConnection(const ImmichConnectionSettings &connection, boo
     }
 
     if (changed) {
+        ++m_searchGeneration;
         cancelThumbnailPrefetch();
         m_currentUserId.clear();
         m_serverVersion = {};
@@ -1110,7 +1107,16 @@ void ImmichClient::loadTimelineBucket(const QDate &month, const AssetSort &sort)
 
 void ImmichClient::clearCachedLibrary()
 {
-    m_offlineStore.saveLibrary(m_connection.serverUrl, {}, {});
+    replaceLibraryCache({});
+}
+
+void ImmichClient::replaceLibraryCache(const QList<ImmichAsset> &assets)
+{
+    m_pendingCacheAssets.clear();
+    m_cacheFlushTimer->stop();
+    m_offlinePool.start([this, server = m_connection.serverUrl, assets] {
+        m_offlineStore.saveLibrary(server, assets);
+    });
 }
 
 void ImmichClient::pollNewestAssets(int pageSize)
@@ -1141,10 +1147,12 @@ void ImmichClient::searchAssets(int page, int pageSize, bool pollOnly, const QSt
     const quint64 generation = pollOnly ? m_searchGeneration : ++m_searchGeneration;
 
     if (!pollOnly && !m_online) {
-        if (!filteredSearch && page <= 1 && emitCachedLibrary(trimmedQuery))
+        const QString failure = tr("You are offline and no cached library is available.");
+        if (!filteredSearch && page <= 1) {
+            loadCachedLibrary(generation, failure);
             return;
-        emit requestFailed(filteredSearch ? tr("Search") : tr("Load library"),
-                           tr("You are offline and no cached library is available."));
+        }
+        emit requestFailed(filteredSearch ? tr("Search") : tr("Load library"), failure);
         return;
     }
 
@@ -1194,7 +1202,8 @@ void ImmichClient::searchAssets(int page, int pageSize, bool pollOnly, const QSt
             if (isTransientNetworkError(reply))
                 setOnline(false);
             if (!pollOnly) {
-                if (!filteredSearch && page <= 1 && emitCachedLibrary(trimmedQuery)) {
+                if (!filteredSearch && page <= 1) {
+                    loadCachedLibrary(generation, errorMessage(reply, body));
                     reply->deleteLater();
                     return;
                 }
@@ -1220,9 +1229,7 @@ void ImmichClient::searchAssets(int page, int pageSize, bool pollOnly, const QSt
             if (!filteredSearch) {
                 if (page <= 1) {
                     // A fresh first page replaces the cache; older queued months are stale.
-                    m_pendingCacheAssets.clear();
-                    m_cacheFlushTimer->stop();
-                    m_offlineStore.saveLibrary(m_connection.serverUrl, assets, trimmedQuery);
+                    replaceLibraryCache(assets);
                 } else {
                     queueLibraryCache(assets);
                 }
@@ -1233,15 +1240,20 @@ void ImmichClient::searchAssets(int page, int pageSize, bool pollOnly, const QSt
     });
 }
 
-bool ImmichClient::emitCachedLibrary(const QString &query)
+void ImmichClient::loadCachedLibrary(quint64 generation, const QString &failure)
 {
-    if (!query.isEmpty())
-        return false;
-    QList<ImmichAsset> assets;
-    if (!m_offlineStore.loadLibrary(m_connection.serverUrl, &assets))
-        return false;
-    emit assetsLoaded(assets, {}, query, true);
-    return true;
+    m_offlinePool.start([this, server = m_connection.serverUrl, generation, failure] {
+        QList<ImmichAsset> assets;
+        m_offlineStore.loadLibrary(server, &assets);
+        QMetaObject::invokeMethod(this, [this, assets, generation, failure] {
+            if (generation != m_searchGeneration)
+                return;
+            if (assets.isEmpty())
+                emit requestFailed(tr("Load library"), failure);
+            else
+                emit assetsLoaded(assets, {}, {}, true);
+        }, Qt::QueuedConnection);
+    });
 }
 
 bool ImmichClient::loadExplore()
@@ -1741,37 +1753,51 @@ void ImmichClient::loadLibraryViewedFirst(int page, const AssetSort &sort)
                       });
 }
 
+QList<ImmichAsset> &ImmichClient::viewHistory() const
+{
+    const QString &server = m_connection.serverUrl;
+    auto it = m_viewHistory.find(server);
+    if (it == m_viewHistory.end())
+        it = m_viewHistory.insert(server, m_offlineStore.loadViewHistory(server));
+    return it.value();
+}
+
 void ImmichClient::recordViewed(const ImmichAsset &asset)
 {
     if (!isConfigured() || asset.id.isEmpty() || asset.isLocalPending() || !remembersViewed())
         return;
     constexpr int kMaxHistory = 300;
-    QList<ImmichAsset> history = m_offlineStore.loadViewHistory(m_connection.serverUrl);
+    auto &history = viewHistory();
     history.removeIf([&asset](const ImmichAsset &seen) { return seen.id == asset.id; });
     history.prepend(asset);
     if (history.size() > kMaxHistory)
         history.resize(kMaxHistory);
-    m_offlineStore.saveViewHistory(m_connection.serverUrl, history);
-
-    QHash<QString, AssetViewStats> stats = m_offlineStore.loadViewStats(m_connection.serverUrl);
-    AssetViewStats &entry = stats[asset.id];
-    entry.asset = asset;
-    entry.viewedAt.append(QDateTime::currentSecsSinceEpoch());
-    m_offlineStore.saveViewStats(m_connection.serverUrl, stats);
+    // Keep the bounded recent list immediately available to Explore. The full
+    // stats file grows without a limit and must never be parsed on the GUI thread.
+    const qint64 viewedAt = QDateTime::currentSecsSinceEpoch();
+    m_offlinePool.start([this, server = m_connection.serverUrl, history, asset, viewedAt] {
+        m_offlineStore.saveViewHistory(server, history);
+        auto stats = m_offlineStore.loadViewStats(server);
+        AssetViewStats &entry = stats[asset.id];
+        entry.asset = asset;
+        entry.viewedAt.append(viewedAt);
+        m_offlineStore.saveViewStats(server, stats);
+    });
     emit recentlyViewedChanged();
 }
 
 QList<ImmichAsset> ImmichClient::recentlyViewed() const
 {
-    return isConfigured() && remembersViewed()
-               ? m_offlineStore.loadViewHistory(m_connection.serverUrl)
-               : QList<ImmichAsset>{};
+    return isConfigured() && remembersViewed() ? viewHistory() : QList<ImmichAsset>{};
 }
 
 void ImmichClient::clearRecentlyViewed()
 {
-    m_offlineStore.saveViewHistory(m_connection.serverUrl, {});
-    m_offlineStore.saveViewStats(m_connection.serverUrl, {});
+    m_viewHistory[m_connection.serverUrl].clear();
+    m_offlinePool.start([this, server = m_connection.serverUrl] {
+        m_offlineStore.saveViewHistory(server, {});
+        m_offlineStore.saveViewStats(server, {});
+    });
     emit recentlyViewedChanged();
 }
 
@@ -2124,33 +2150,54 @@ void ImmichClient::loadPersonThumbnail(const QString &personId)
         emit personThumbnailLoaded(personId, cached);
         return;
     }
-    const QByteArray diskBytes = m_thumbnailCache.readDisk(cacheKey);
-    if (!diskBytes.isEmpty()) {
-        const QImage image = decodeImage(diskBytes, 256);
-        if (!image.isNull()) {
-            const QPixmap pixmap = QPixmap::fromImage(image);
-            m_thumbnailCache.store(cacheKey, {}, pixmap);
-            emit personThumbnailLoaded(personId, pixmap);
-            return;
-        }
-    }
+    if (m_pendingPersonImages.contains(personId))
+        return;
+    m_pendingPersonImages.insert(personId);
+    decodePersonThumbnail(personId, {}, true);
+}
 
+void ImmichClient::decodePersonThumbnail(const QString &personId, const QByteArray &body,
+                                         bool fromDisk)
+{
+    m_imagePool.start([this, personId, body, fromDisk] {
+        const QString key = QStringLiteral("person:") + personId;
+        const QByteArray bytes = fromDisk ? m_thumbnailCache.readDisk(key) : body;
+        const QImage image = bytes.isEmpty() ? QImage() : decodeImage(bytes, 256);
+        if (!fromDisk && !image.isNull())
+            m_thumbnailCache.writeDisk(key, encodeThumbnail(image));
+        QMetaObject::invokeMethod(this, [this, personId, key, fromDisk, image] {
+            if (fromDisk && image.isNull()) {
+                fetchPersonThumbnail(personId);
+                return;
+            }
+            m_pendingPersonImages.remove(personId);
+            if (image.isNull()) {
+                emit imageLoadFailed(personId, QStringLiteral("person"),
+                                     tr("Unsupported image format."));
+                return;
+            }
+            const QPixmap pixmap = QPixmap::fromImage(image);
+            m_thumbnailCache.storeMemory(key, pixmap);
+            emit personThumbnailLoaded(personId, pixmap);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void ImmichClient::fetchPersonThumbnail(const QString &personId)
+{
     if (!m_online) {
+        m_pendingPersonImages.remove(personId);
         emit imageLoadFailed(personId, QStringLiteral("person"),
                              tr("Offline - person photo not cached."));
         return;
     }
 
-    if (m_pendingPersonImages.contains(personId))
-        return;
-    m_pendingPersonImages.insert(personId);
-
     auto *reply =
         m_network->get(authenticatedRequest(apiUrl(QStringLiteral("/people/%1/thumbnail").arg(personId))));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, personId, cacheKey] {
-        m_pendingPersonImages.remove(personId);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, personId] {
         const QByteArray body = reply->readAll();
         if (reply->error() != QNetworkReply::NoError) {
+            m_pendingPersonImages.remove(personId);
             if (isTransientNetworkError(reply))
                 setOnline(false);
             emit imageLoadFailed(personId, QStringLiteral("person"),
@@ -2158,20 +2205,8 @@ void ImmichClient::loadPersonThumbnail(const QString &personId)
             reply->deleteLater();
             return;
         }
-        const QImage image = decodeImage(body, 256);
-        if (image.isNull()) {
-            emit imageLoadFailed(personId, QStringLiteral("person"),
-                                 tr("Unsupported image format."));
-        } else {
-            const QPixmap pixmap = QPixmap::fromImage(image);
-            QByteArray encoded;
-            QBuffer buffer(&encoded);
-            if (buffer.open(QIODevice::WriteOnly))
-                image.save(&buffer, "JPG", 82);
-            m_thumbnailCache.store(cacheKey, encoded, pixmap);
-            emit personThumbnailLoaded(personId, pixmap);
-        }
         reply->deleteLater();
+        decodePersonThumbnail(personId, body, false);
     });
 }
 
@@ -2221,10 +2256,12 @@ void ImmichClient::prefetchAllThumbnails()
         return;
 
     m_prefetchActive = true;
+    ++m_prefetchGeneration;
     m_prefetchListingDone = false;
     m_prefetchTotal = 0;
     m_prefetchDownloaded = 0;
     m_prefetchSkipped = 0;
+    m_prefetchWaiting.clear();
     m_prefetchPending.clear();
     emitPrefetchProgress();
     prefetchLibraryPage(1);
@@ -2236,6 +2273,7 @@ void ImmichClient::cancelThumbnailPrefetch()
         return;
     m_prefetchActive = false;
     m_prefetchListingDone = true;
+    m_prefetchWaiting.clear();
     m_prefetchPending.clear();
     emit thumbnailPrefetchFinished(m_prefetchDownloaded, m_prefetchSkipped);
 }
@@ -2251,17 +2289,7 @@ void ImmichClient::prefetchLibraryPage(int page)
         return;
 
     if (!m_online) {
-        QList<ImmichAsset> cached;
-        if (m_offlineStore.loadLibrary(m_connection.serverUrl, &cached)) {
-            for (const ImmichAsset &asset : cached)
-                queuePrefetchThumbnail(asset.id);
-        }
-        m_prefetchListingDone = true;
-        emitPrefetchProgress();
-        if (m_prefetchPending.isEmpty()) {
-            m_prefetchActive = false;
-            emit thumbnailPrefetchFinished(m_prefetchDownloaded, m_prefetchSkipped);
-        }
+        checkPrefetchPage(page, {}, true);
         return;
     }
 
@@ -2278,9 +2306,9 @@ void ImmichClient::prefetchLibraryPage(int page)
     request.setRawHeader("Accept", "application/json");
     request.setTransferTimeout(30000);
     auto *reply = m_network->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, page] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, page, generation = m_prefetchGeneration] {
         const QByteArray body = reply->readAll();
-        if (!m_prefetchActive) {
+        if (!m_prefetchActive || generation != m_prefetchGeneration) {
             reply->deleteLater();
             return;
         }
@@ -2297,39 +2325,64 @@ void ImmichClient::prefetchLibraryPage(int page)
         }
 
         setOnline(true);
-        QString nextPage;
-        const QList<ImmichAsset> assets = assetsFromSearchBody(body, &nextPage);
-        for (const ImmichAsset &asset : assets)
-            queuePrefetchThumbnail(asset.id);
-        emitPrefetchProgress();
         reply->deleteLater();
-
-        bool ok = false;
-        const int next = nextPage.toInt(&ok);
-        if (ok && next > page) {
-            prefetchLibraryPage(next);
-            return;
-        }
-
-        m_prefetchListingDone = true;
-        if (m_prefetchPending.isEmpty()) {
-            m_prefetchActive = false;
-            emit thumbnailPrefetchFinished(m_prefetchDownloaded, m_prefetchSkipped);
-        }
+        checkPrefetchPage(page, body, false);
     });
 }
 
-void ImmichClient::queuePrefetchThumbnail(const QString &assetId)
+void ImmichClient::checkPrefetchPage(int page, const QByteArray &body, bool offline)
 {
-    if (!m_prefetchActive || assetId.isEmpty() || m_prefetchPending.contains(assetId))
-        return;
-    ++m_prefetchTotal;
-    if (m_thumbnailCache.hasDisk(assetId)) {
-        ++m_prefetchSkipped;
-        return;
+    m_offlinePool.start([this, server = m_connection.serverUrl, generation = m_prefetchGeneration,
+                         page, body, offline] {
+        QString nextPage;
+        QList<ImmichAsset> assets;
+        if (offline)
+            m_offlineStore.loadLibrary(server, &assets);
+        else
+            assets = assetsFromSearchBody(body, &nextPage);
+        QStringList missing;
+        int cached = 0;
+        for (const auto &asset : std::as_const(assets)) {
+            if (!isValidImmichId(asset.id))
+                continue;
+            if (m_thumbnailCache.hasDisk(asset.id))
+                ++cached;
+            else
+                missing.append(asset.id);
+        }
+        QMetaObject::invokeMethod(this, [this, generation, missing, cached, page, next = nextPage.toInt()] {
+            if (!m_prefetchActive || generation != m_prefetchGeneration)
+                return;
+            m_prefetchTotal += cached + missing.size();
+            m_prefetchSkipped += cached;
+            m_prefetchWaiting.append(missing);
+            m_prefetchListingDone = next <= page;
+            pumpThumbnailPrefetch();
+            if (next > page)
+                prefetchLibraryPage(next);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void ImmichClient::pumpThumbnailPrefetch()
+{
+    // A cached offline listing can contain the entire library. Keep just a few
+    // jobs per worker queued, so it doesn't flood the GUI or the image pool.
+    constexpr int maxPending = 16;
+    while (m_prefetchPending.size() < maxPending && !m_prefetchWaiting.isEmpty()) {
+        const QString id = m_prefetchWaiting.takeFirst();
+        if (m_prefetchPending.contains(id)) {
+            --m_prefetchTotal;
+            continue;
+        }
+        m_prefetchPending.insert(id);
+        loadImageAsync(id, QStringLiteral("thumbnail"));
     }
-    m_prefetchPending.insert(assetId);
-    loadThumbnail(assetId, ImageSource::CacheOrServer, FetchPriority::Normal);
+    emitPrefetchProgress();
+    if (m_prefetchActive && m_prefetchListingDone && m_prefetchPending.isEmpty()) {
+        m_prefetchActive = false;
+        emit thumbnailPrefetchFinished(m_prefetchDownloaded, m_prefetchSkipped);
+    }
 }
 
 void ImmichClient::notePrefetchThumbnailDone(const QString &assetId, bool downloaded)
@@ -2340,11 +2393,7 @@ void ImmichClient::notePrefetchThumbnailDone(const QString &assetId, bool downlo
         ++m_prefetchDownloaded;
     else
         ++m_prefetchSkipped;
-    emitPrefetchProgress();
-    if (m_prefetchActive && m_prefetchListingDone && m_prefetchPending.isEmpty()) {
-        m_prefetchActive = false;
-        emit thumbnailPrefetchFinished(m_prefetchDownloaded, m_prefetchSkipped);
-    }
+    pumpThumbnailPrefetch();
 }
 
 void ImmichClient::emitPrefetchProgress()
@@ -2406,17 +2455,20 @@ void ImmichClient::uploadAssets(const QStringList &filePaths)
     if (!ensureConfigured(tr("Upload")))
         return;
 
-    QStringList added;
+    // Callers already filtered the selection or scanned the sync roots. Check
+    // existence at upload time, so queuing a folder doesn't stat it all again.
+    QSet<QString> queued(m_uploadQueue.cbegin(), m_uploadQueue.cend());
+    const auto previousSize = m_uploadQueue.size();
     for (const QString &path : filePaths) {
-        const QString absolute = QFileInfo(path).absoluteFilePath();
-        if (absolute.isEmpty() || !QFileInfo::exists(absolute))
+        if (path.isEmpty())
             continue;
-        if (!m_uploadQueue.contains(absolute) && absolute != m_uploadInFlightPath) {
+        const QString absolute = QFileInfo(path).absoluteFilePath();
+        if (!queued.contains(absolute) && absolute != m_uploadInFlightPath) {
+            queued.insert(absolute);
             m_uploadQueue.append(absolute);
-            added.append(absolute);
         }
     }
-    if (added.isEmpty() && filePaths.isEmpty())
+    if (previousSize == m_uploadQueue.size())
         return;
 
     persistUploadQueue();
@@ -2433,16 +2485,13 @@ void ImmichClient::persistUploadQueue()
     QStringList all = m_uploadQueue;
     if (!m_uploadInFlightPath.isEmpty() && !all.contains(m_uploadInFlightPath))
         all.prepend(m_uploadInFlightPath);
-    m_uploadQueueStore.save(all);
+    m_offlinePool.start([this, all] { m_uploadQueueStore.save(all); });
 }
 
 void ImmichClient::restoreUploadQueue()
 {
-    const QStringList stored = m_uploadQueueStore.load();
-    for (const QString &path : stored) {
-        if (!m_uploadQueue.contains(path))
-            m_uploadQueue.append(path);
-    }
+    m_uploadQueue = m_uploadQueueStore.load();
+    m_uploadQueue.removeDuplicates();
     if (!m_uploadQueue.isEmpty())
         emit uploadQueueChanged(pendingUploadCount());
 }
@@ -2499,7 +2548,6 @@ bool ImmichClient::startUpload(const QString &filePath)
     const QFileInfo info(filePath);
     if (!info.exists() || !info.isFile()) {
         m_uploadRetryCounts.remove(filePath);
-        m_uploadQueueStore.remove(filePath);
         const QString message = tr("File not found: %1").arg(filePath);
         emit assetUploadFailed(filePath, message);
         emit requestFailed(tr("Upload"), message);
@@ -2508,7 +2556,6 @@ bool ImmichClient::startUpload(const QString &filePath)
 
     if (info.size() <= 0) {
         m_uploadRetryCounts.remove(filePath);
-        m_uploadQueueStore.remove(filePath);
         const QString message = tr("File is empty: %1").arg(info.fileName());
         emit assetUploadFailed(filePath, message);
         emit requestFailed(tr("Upload"), message);
@@ -2522,7 +2569,6 @@ bool ImmichClient::startUpload(const QString &filePath)
         const int attempts = ++m_uploadRetryCounts[filePath];
         if (attempts >= 5) {
             m_uploadRetryCounts.remove(filePath);
-            m_uploadQueueStore.remove(filePath);
             const QString detail =
                 tr("Could not open %1 after several tries: %2")
                     .arg(info.fileName(), message);
@@ -2586,7 +2632,6 @@ bool ImmichClient::startUpload(const QString &filePath)
 
     m_uploadInFlight = true;
     m_uploadInFlightPath = filePath;
-    persistUploadQueue();
     auto *reply = m_network->post(request, multiPart);
     multiPart->setParent(reply);
 
@@ -2614,7 +2659,6 @@ bool ImmichClient::startUpload(const QString &filePath)
                         .arg(QFileInfo(filePath).fileName()), true);
             } else {
                 m_uploadRetryCounts.remove(filePath);
-                m_uploadQueueStore.remove(filePath);
                 persistUploadQueue();
                 const QString detail =
                                    tr("%1: %2").arg(QFileInfo(filePath).fileName(),
@@ -2630,7 +2674,6 @@ bool ImmichClient::startUpload(const QString &filePath)
         }
 
         m_uploadRetryCounts.remove(filePath);
-        m_uploadQueueStore.remove(filePath);
         persistUploadQueue();
         const QJsonObject object = QJsonDocument::fromJson(body).object();
         const QString assetId = object.value(QStringLiteral("id")).toString();
@@ -3017,15 +3060,18 @@ void ImmichClient::deleteAssets(const QStringList &assetIds, bool permanent)
         if (reply->error() != QNetworkReply::NoError) {
             emit requestFailed(tr("Delete"), errorMessage(reply, body));
         } else {
-            QList<ImmichAsset> history = m_offlineStore.loadViewHistory(m_connection.serverUrl);
-            if (history.removeIf([&ids](const ImmichAsset &seen) { return ids.contains(seen.id); })) {
-                m_offlineStore.saveViewHistory(m_connection.serverUrl, history);
+            auto &history = viewHistory();
+            const bool removed = history.removeIf(
+                [&ids](const ImmichAsset &seen) { return ids.contains(seen.id); });
+            m_offlinePool.start([this, server = m_connection.serverUrl, ids, history, removed] {
+                if (removed)
+                    m_offlineStore.saveViewHistory(server, history);
+                auto stats = m_offlineStore.loadViewStats(server);
+                if (stats.removeIf([&ids](const auto &entry) { return ids.contains(entry.key()); }))
+                    m_offlineStore.saveViewStats(server, stats);
+            });
+            if (removed)
                 emit recentlyViewedChanged();
-            }
-            QHash<QString, AssetViewStats> stats =
-                m_offlineStore.loadViewStats(m_connection.serverUrl);
-            if (stats.removeIf([&ids](const auto &entry) { return ids.contains(entry.key()); }))
-                m_offlineStore.saveViewStats(m_connection.serverUrl, stats);
             emit assetsDeleted(ids, permanent);
         }
         reply->deleteLater();
@@ -3378,21 +3424,18 @@ void ImmichClient::loadImageAsync(const QString &assetId, const QString &resultS
         if (!self)
             return;
 
-        auto encodeThumbnail = [](const QImage &image) {
-            QByteArray bytes;
-            QBuffer buffer(&bytes);
-            if (buffer.open(QIODevice::WriteOnly))
-                image.save(&buffer, "JPG", 82);
-            return bytes;
-        };
-
         auto finishImage = [self, assetId, resultSize, pendingKey](const QImage &image,
                                                                    const QByteArray &cacheBytes) {
             if (!self)
                 return;
+            const bool thumbnail = resultSize == QStringLiteral("thumbnail");
+            if (!cacheBytes.isEmpty()) {
+                auto &cache = thumbnail ? self->m_thumbnailCache : self->m_previewCache;
+                cache.writeDisk(assetId, cacheBytes);
+            }
             QMetaObject::invokeMethod(
                 self,
-                [self, assetId, resultSize, pendingKey, image, cacheBytes] {
+                [self, assetId, resultSize, pendingKey, image, thumbnail] {
                     if (!self)
                         return;
                     self->m_pendingImages.remove(pendingKey);
@@ -3402,16 +3445,16 @@ void ImmichClient::loadImageAsync(const QString &assetId, const QString &resultS
                                                    ImmichClient::tr("Unsupported image format."));
                         return;
                     }
-                    if (resultSize == QStringLiteral("thumbnail")) {
-                        self->m_thumbnailCache.store(assetId, cacheBytes, pixmap);
+                    if (thumbnail) {
+                        self->m_thumbnailCache.storeMemory(assetId, pixmap);
                         emit self->thumbnailLoaded(assetId, pixmap);
                         self->notePrefetchThumbnailDone(assetId, true);
                     } else if (resultSize.startsWith(QStringLiteral("tile:"))) {
-                        self->m_previewCache.store(assetId, cacheBytes, pixmap);
+                        self->m_previewCache.storeMemory(assetId, pixmap);
                         emit self->thumbnailLoaded(assetId, pixmap);
                     } else {
                         if (resultSize == QStringLiteral("preview"))
-                            self->m_previewCache.store(assetId, cacheBytes, pixmap);
+                            self->m_previewCache.storeMemory(assetId, pixmap);
                         emit self->previewLoaded(assetId, pixmap);
                     }
                 },
@@ -3519,6 +3562,8 @@ void ImmichClient::loadImageAsync(const QString &assetId, const QString &resultS
                 return {};
             }
             reply->deleteLater();
+            if (body.isEmpty() && reportError)
+                finishFail(QObject::tr("Unsupported image format."));
             return body;
         };
 

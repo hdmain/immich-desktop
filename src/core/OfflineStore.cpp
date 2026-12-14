@@ -77,6 +77,7 @@ QJsonObject readJsonFile(const QString &path)
 OfflineStore::OfflineStore()
     : m_directory(AppSettings::profileCacheDirectory() +
                   QStringLiteral("/offline"))
+    , m_historyDirectory(AppSettings::profileDataDirectory() + QStringLiteral("/history/"))
 {
     QDir().mkpath(m_directory);
 }
@@ -85,8 +86,7 @@ OfflineStore::OfflineStore()
 // of something the server has.
 QString OfflineStore::viewHistoryPath(const QString &serverUrl) const
 {
-    return AppSettings::profileDataDirectory() + QStringLiteral("/history/") +
-           serverKey(serverUrl) + QStringLiteral("-viewed.json");
+    return m_historyDirectory + serverKey(serverUrl) + QStringLiteral("-viewed.json");
 }
 
 void OfflineStore::saveViewHistory(const QString &serverUrl, const QList<ImmichAsset> &assets)
@@ -99,8 +99,7 @@ void OfflineStore::saveViewHistory(const QString &serverUrl, const QList<ImmichA
 
 QString OfflineStore::viewStatsPath(const QString &serverUrl) const
 {
-    return AppSettings::profileDataDirectory() + QStringLiteral("/history/") +
-           serverKey(serverUrl) + QStringLiteral("-views.json");
+    return m_historyDirectory + serverKey(serverUrl) + QStringLiteral("-views.json");
 }
 
 void OfflineStore::saveViewStats(const QString &serverUrl,

@@ -128,7 +128,7 @@ private slots:
         queuedFile.close();
         firstQueue.save({queuedPath});
         ThumbnailCache firstThumb;
-        firstThumb.store(QStringLiteral("shared-id"), QByteArray("first-image"), QPixmap(2, 2));
+        firstThumb.writeDisk(QStringLiteral("shared-id"), QByteArray("first-image"));
         OfflineStore firstOffline;
         ImmichAsset asset;
         asset.id = QStringLiteral("first-only");
@@ -141,7 +141,7 @@ private slots:
         QVERIFY(secondQueue.load().isEmpty());
         ThumbnailCache secondThumb;
         QVERIFY(secondThumb.readDisk(QStringLiteral("shared-id")).isEmpty());
-        secondThumb.store(QStringLiteral("shared-id"), QByteArray("second-image"), QPixmap(2, 2));
+        secondThumb.writeDisk(QStringLiteral("shared-id"), QByteArray("second-image"));
         OfflineStore secondOffline;
         QList<ImmichAsset> assets;
         QVERIFY(!secondOffline.loadLibrary(QStringLiteral("https://same.example"), &assets));

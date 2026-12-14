@@ -45,6 +45,7 @@ private:
     static QString serverKey(const QString &serverUrl);
 
     QString m_directory;
+    QString m_historyDirectory;
     mutable QMutex m_libraryMutex; // merge/save/load of the offline library file.
 };
 

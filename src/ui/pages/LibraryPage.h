@@ -8,6 +8,7 @@
 #include <QMap>
 #include <QPointer>
 #include <QSet>
+#include <QThreadPool>
 #include <QWidget>
 
 #include <functional>
@@ -214,6 +215,7 @@ private:
     void kickTimelineBucketFetches();
     void finishTimelineBucket(const QDate &month, const QList<ImmichAsset> &assets);
     void flushReadyTimelineBuckets();
+    int timelineItemCount() const;
     void updateTimelineLoadingStatus();
     int remainingIndexedAssetCount() const;
     int estimateReservedTimelineHeight(int remainingAssets) const;
@@ -297,6 +299,7 @@ private:
     QWidget *m_toolbar = nullptr;
     QSet<QString> m_localAssetIds;
     QSet<QString> m_requestedThumbnails; // Local Folder Sync files only.
+    QThreadPool m_localImages;
     QHash<QString, int> m_thumbnailRetries;
     QList<ImmichAsset> m_assets;
     QList<TimeBucketInfo> m_monthBuckets;
@@ -310,6 +313,8 @@ private:
     // Create MediaTiles in small time-sliced chunks so scrolling stays responsive
     // while months are still arriving.
     QList<ImmichAsset> m_pendingTileAssets;
+    QList<ImmichAsset> m_pendingLocalAssets;
+    QList<QWidget *> m_retiredTimelineWidgets;
     QSet<QString> m_pendingTileIds;
     bool m_tilePumpScheduled = false;
     // Masonry append cache: skip reflowing sections whose tile lists are unchanged.
@@ -318,6 +323,9 @@ private:
     bool m_layoutWasCompact = false;
     QList<int> m_sectionLayoutTops;      // y of each section header/start
     QList<int> m_sectionLayoutTileCounts;
+    // Both layouts place rows top to bottom. Only visit rows around the viewport.
+    QList<MediaTile *> m_layoutTiles;
+    QSet<QString> m_nearTileIds;
     int m_layoutContentBottom = 0;
     QDate m_pendingScrollToDate;
     QDate m_pendingDay;

@@ -96,6 +96,7 @@ constexpr int kSearchDebounceMs = 350;
 constexpr int kParallelTimelineBuckets = 2;
 constexpr int kTileCreateChunk = 32;
 constexpr int kTileCreateBudgetMs = 6;
+constexpr int kTileDeleteChunk = 96;
 
 QString mediaFileFilter()
 {
@@ -142,6 +143,7 @@ LibraryPage::LibraryPage(ThemeManager *themeManager, ImmichClient *client,
     , m_autoCheckTimer(new QTimer(this))
     , m_searchDebounce(new QTimer(this))
 {
+    m_localImages.setMaxThreadCount(2);
     m_layoutTimer->setSingleShot(true);
     m_layoutTimer->setInterval(40);
     connect(m_layoutTimer, &QTimer::timeout, this, &LibraryPage::layoutTimeline);
@@ -725,6 +727,7 @@ LibraryPage::LibraryPage(ThemeManager *themeManager, ImmichClient *client,
                 &LibraryPage::syncPendingLocalAssets);
     }
     connect(m_client, &ImmichClient::configurationChanged, this, [this](bool configured) {
+        m_loading = false;
         m_uploadButton->setEnabled(configured);
         m_searchField->setEnabled(configured);
         m_searchSettingsButton->setEnabled(configured);
@@ -838,7 +841,8 @@ void LibraryPage::refresh()
         return;
     }
 
-    if (!m_client->isOnline()) {
+    m_showingCached = !m_client->isOnline();
+    if (m_showingCached) {
         // Falls back to the flat cached snapshot via the existing page path.
         requestPage(1, false);
         return;
@@ -930,12 +934,17 @@ int LibraryPage::estimateReservedTimelineHeight(int remainingAssets) const
     return rows * (m_tileSize + kGap) + rows * 4;
 }
 
+int LibraryPage::timelineItemCount() const
+{
+    return int(m_assets.size() + m_pendingTileAssets.size() + m_pendingLocalAssets.size());
+}
+
 void LibraryPage::updateTimelineLoadingStatus()
 {
     if (m_searchActive || !m_loading)
         return;
     if (m_flushedBucketCount >= m_monthBuckets.size()) {
-        m_status->setText(tr("%n item(s)", nullptr, m_assets.size()));
+        m_status->setText(tr("%n item(s)", nullptr, timelineItemCount()));
         return;
     }
     m_status->setText(tr("Loading library… %1/%2 months")
@@ -978,7 +987,7 @@ void LibraryPage::finishTimelineBucket(const QDate &month, const QList<ImmichAss
         // Otherwise the new-photo check stays paused after its first refresh.
         m_autoRefreshPending = false;
         m_refreshButton->setEnabled(true);
-        m_status->setText(tr("%n item(s)", nullptr, m_assets.size()));
+        m_status->setText(tr("%n item(s)", nullptr, timelineItemCount()));
         updateEndpointHint();
         updateEmptyState();
         updateAutoCheckTimer();
@@ -1306,7 +1315,7 @@ void LibraryPage::handleNewestAssetsPolled(const QList<ImmichAsset> &assets)
 
     int newCount = 0;
     for (const ImmichAsset &asset : assets) {
-        if (!m_tilesById.contains(asset.id))
+        if (!m_tilesById.contains(asset.id) && !m_pendingTileIds.contains(asset.id))
             ++newCount;
     }
     if (newCount == 0)
@@ -1356,15 +1365,23 @@ LibraryPage::DaySection *LibraryPage::sectionForDate(const QDate &date)
 {
     // Shuffled, and orders without dates (relevance, size, rating), use one
     // plain section.
-    if (m_shuffled || !activeSort().groupsByDay()) {
+    const AssetSort sort = activeSort();
+    if (m_shuffled || !sort.groupsByDay()) {
         if (m_sections.isEmpty())
             m_sections.append(DaySection{});
         return &m_sections.first();
     }
-    for (DaySection &section : m_sections) {
-        if (section.date == date)
-            return &section;
-    }
+    // Days follow the sort, with unknown dates last. Avoid scanning every
+    // preceding day (and recomputing the current sort) for each appended photo.
+    const auto position = std::lower_bound(
+        m_sections.cbegin(), m_sections.cend(), date,
+        [sort](const DaySection &section, const QDate &target) {
+            return section.date.isValid() && (!target.isValid() ||
+                (sort.ascending ? section.date < target : section.date > target));
+        });
+    const auto insertAt = position - m_sections.cbegin();
+    if (position != m_sections.cend() && position->date == date)
+        return &m_sections[insertAt];
 
     DaySection section;
     section.date = date;
@@ -1390,17 +1407,8 @@ LibraryPage::DaySection *LibraryPage::sectionForDate(const QDate &date)
         }
     });
 
-    // Days follow the sort (newest first by default); unknown dates go last.
-    int insertAt = m_sections.size();
-    for (int i = 0; i < m_sections.size(); ++i) {
-        if (!date.isValid())
-            break;
-        const QDate other = m_sections.at(i).date;
-        if (!other.isValid() || (activeSort().ascending ? date < other : date > other)) {
-            insertAt = i;
-            break;
-        }
-    }
+    if (insertAt < m_sectionLayoutTileCounts.size())
+        invalidateTimelineLayoutCache();
     m_sections.insert(insertAt, section);
     return &m_sections[insertAt];
 }
@@ -1533,7 +1541,7 @@ void LibraryPage::showRandomAssets(const QString &kind, const QList<ImmichAsset>
     m_nextPage = more && !fresh.isEmpty() ? QStringLiteral("more") : QString();
     m_loading = false;
     m_refreshButton->setEnabled(true);
-    m_status->setText(tr("%n item(s), shuffled", nullptr, m_assets.size()));
+    m_status->setText(tr("%n item(s), shuffled", nullptr, timelineItemCount()));
     scheduleLayout();
     updateEmptyState();
 }
@@ -1586,12 +1594,12 @@ void LibraryPage::showAssets(const QList<ImmichAsset> &assets, const QString &ne
     m_autoRefreshPending = false;
     m_refreshButton->setEnabled(true);
     if (m_searchActive) {
-        m_status->setText(m_searchQuery.isEmpty() ? tr("%n filtered result(s)", nullptr, m_assets.size())
-            : tr("%n result(s) for “%1”", nullptr, m_assets.size()).arg(m_searchQuery));
+        m_status->setText(m_searchQuery.isEmpty() ? tr("%n filtered result(s)", nullptr, timelineItemCount())
+            : tr("%n result(s) for “%1”", nullptr, timelineItemCount()).arg(m_searchQuery));
     } else if (fromCache) {
-        m_status->setText(tr("%n cached item(s) · offline", nullptr, m_assets.size()));
+        m_status->setText(tr("%n cached item(s) · offline", nullptr, timelineItemCount()));
     } else {
-        m_status->setText(tr("%n item(s)", nullptr, m_assets.size()));
+        m_status->setText(tr("%n item(s)", nullptr, timelineItemCount()));
         updateEndpointHint();
     }
     scheduleLayout();
@@ -1617,7 +1625,8 @@ void LibraryPage::appendAssetsToTimeline(const QList<ImmichAsset> &assets)
 
 void LibraryPage::scheduleTilePump()
 {
-    if (m_tilePumpScheduled || m_pendingTileAssets.isEmpty())
+    if (m_tilePumpScheduled || (m_pendingTileAssets.isEmpty() && m_pendingLocalAssets.isEmpty()
+                                && m_retiredTimelineWidgets.isEmpty()))
         return;
     m_tilePumpScheduled = true;
     QTimer::singleShot(0, this, &LibraryPage::pumpPendingTiles);
@@ -1626,14 +1635,22 @@ void LibraryPage::scheduleTilePump()
 void LibraryPage::pumpPendingTiles()
 {
     m_tilePumpScheduled = false;
-    if (m_pendingTileAssets.isEmpty())
-        return;
+    // Posting thousands of deferred deletes together still blocks a full event
+    // loop turn on refresh. Retire a small batch alongside each creation batch.
+    for (int i = 0; i < kTileDeleteChunk && !m_retiredTimelineWidgets.isEmpty(); ++i)
+        m_retiredTimelineWidgets.takeLast()->deleteLater();
 
     QElapsedTimer timer;
     timer.start();
     int created = 0;
-    while (!m_pendingTileAssets.isEmpty() && created < kTileCreateChunk
-           && timer.elapsed() < kTileCreateBudgetMs) {
+    while (created < kTileCreateChunk && timer.elapsed() < kTileCreateBudgetMs) {
+        if (!m_pendingLocalAssets.isEmpty()) {
+            prependLocalAsset(m_pendingLocalAssets.takeFirst());
+            ++created;
+            continue;
+        }
+        if (m_pendingTileAssets.isEmpty())
+            break;
         const ImmichAsset asset = m_pendingTileAssets.takeFirst();
         m_pendingTileIds.remove(asset.id);
         if (m_tilesById.contains(asset.id))
@@ -1645,8 +1662,7 @@ void LibraryPage::pumpPendingTiles()
     if (created > 0)
         scheduleLayout();
 
-    if (!m_pendingTileAssets.isEmpty())
-        scheduleTilePump();
+    scheduleTilePump();
 }
 
 void LibraryPage::createTimelineTile(const ImmichAsset &asset)
@@ -1712,6 +1728,7 @@ void LibraryPage::invalidateTimelineLayoutCache()
     m_layoutTileSize = 0;
     m_sectionLayoutTops.clear();
     m_sectionLayoutTileCounts.clear();
+    m_layoutTiles.clear();
     m_layoutContentBottom = 0;
 }
 
@@ -1726,6 +1743,7 @@ void LibraryPage::prependLocalAsset(const ImmichAsset &asset)
     m_assets.prepend(asset);
     DaySection *section = sectionForDate(sectionDate(asset));
     auto *tile = new MediaTile(asset, m_timelineHost);
+    tile->hide();
     section->tiles.prepend(tile);
     m_tilesById.insert(asset.id, tile);
     m_localAssetIds.insert(asset.id);
@@ -1734,13 +1752,13 @@ void LibraryPage::prependLocalAsset(const ImmichAsset &asset)
     connect(tile, &MediaTile::highlighted, this, [this](const ImmichAsset &highlighted) {
         m_currentAsset = highlighted;
     });
-    loadLocalThumbnail(tile, asset);
 }
 
 void LibraryPage::removeLocalAsset(const QString &assetId)
 {
     MediaTile *tile = m_tilesById.take(assetId);
     m_localAssetIds.remove(assetId);
+    m_nearTileIds.remove(assetId);
     m_requestedThumbnails.remove(assetId);
     for (int i = 0; i < m_assets.size(); ++i) {
         if (m_assets.at(i).id == assetId) {
@@ -1750,6 +1768,7 @@ void LibraryPage::removeLocalAsset(const QString &assetId)
     }
     if (!tile)
         return;
+    invalidateTimelineLayoutCache();
     for (DaySection &section : m_sections)
         section.tiles.removeAll(tile);
     tile->deleteLater();
@@ -1759,16 +1778,26 @@ void LibraryPage::loadLocalThumbnail(MediaTile *tile, const ImmichAsset &asset)
 {
     if (!tile || asset.localPath.isEmpty())
         return;
-    QImageReader reader(asset.localPath);
-    reader.setAutoTransform(true);
-    QSize size = reader.size();
-    if (size.isValid()) {
-        size.scale(256, 256, Qt::KeepAspectRatioByExpanding);
-        reader.setScaledSize(size);
-    }
-    const QImage image = reader.read();
-    if (!image.isNull())
-        tile->setThumbnail(QPixmap::fromImage(image));
+    m_localImages.start([this, target = QPointer<MediaTile>(tile), asset] {
+        QImageReader reader(asset.localPath);
+        reader.setAutoTransform(true);
+        const QSize size = reader.size();
+        if (size.isValid())
+            reader.setScaledSize(size.scaled(256, 256, Qt::KeepAspectRatioByExpanding));
+        const QImage image = reader.read();
+        QMetaObject::invokeMethod(this, [this, target, asset, image] {
+            if (!target || m_tilesById.value(asset.id) != target.data() ||
+                target->asset().modifiedAt != asset.modifiedAt ||
+                target->asset().fileSize != asset.fileSize)
+                return;
+            if (!isVisible() || !m_nearTileIds.contains(asset.id)) {
+                m_requestedThumbnails.remove(asset.id);
+                return;
+            }
+            if (!image.isNull())
+                target->setThumbnail(QPixmap::fromImage(image));
+        }, Qt::QueuedConnection);
+    });
 }
 
 void LibraryPage::syncPendingLocalAssets()
@@ -1776,6 +1805,7 @@ void LibraryPage::syncPendingLocalAssets()
     if (!m_folderSync)
         return;
 
+    m_pendingLocalAssets.clear();
     // Keep search results clean - local pending only in the main timeline.
     if (m_searchActive) {
         const QStringList localIds = m_localAssetIds.values();
@@ -1791,14 +1821,15 @@ void LibraryPage::syncPendingLocalAssets()
     keep.reserve(pending.size());
     for (const ImmichAsset &asset : pending) {
         keep.insert(asset.id);
-        if (m_tilesById.contains(asset.id)) {
-            if (MediaTile *tile = m_tilesById.value(asset.id)) {
-                tile->updateAsset(asset);
-                if (!tile->hasThumbnail())
-                    loadLocalThumbnail(tile, asset);
+        if (MediaTile *tile = m_tilesById.value(asset.id)) {
+            if (tile->asset().modifiedAt != asset.modifiedAt ||
+                tile->asset().fileSize != asset.fileSize) {
+                tile->clearThumbnail();
+                m_requestedThumbnails.remove(asset.id);
             }
+            tile->updateAsset(asset);
         } else {
-            prependLocalAsset(asset);
+            m_pendingLocalAssets.append(asset);
         }
     }
 
@@ -1808,6 +1839,7 @@ void LibraryPage::syncPendingLocalAssets()
             removeLocalAsset(id);
     }
 
+    scheduleTilePump();
     scheduleLayout();
     scheduleVisibleMediaUpdate();
     updateEmptyState();
@@ -1831,7 +1863,7 @@ void LibraryPage::handleTimelineBucketsLoaded(const QList<TimeBucketInfo> &bucke
     if (m_monthBuckets.isEmpty()) {
         m_loading = false;
         m_refreshButton->setEnabled(true);
-        m_status->setText(tr("%n item(s)", nullptr, m_assets.size()));
+        m_status->setText(tr("%n item(s)", nullptr, timelineItemCount()));
         updateEmptyState();
         if (m_contentStack->currentIndex() == 1)
             showYearGrid();
@@ -1900,7 +1932,7 @@ void LibraryPage::handleTimelineBucketFailed(const QDate &month, const QString &
     // Skip the failed month so later months can still stream in.
     finishTimelineBucket(month, {});
     kickTimelineBucketFetches();
-    if (m_assets.isEmpty() && m_flushedBucketCount >= m_monthBuckets.size()) {
+    if (timelineItemCount() == 0 && m_flushedBucketCount >= m_monthBuckets.size()) {
         m_status->setText(tr("Couldn't load library: %1. Refresh to retry.").arg(message));
         updateEmptyState();
         m_emptyState->setText(m_status->text());
@@ -2278,6 +2310,10 @@ void LibraryPage::showThumbnail(const QString &assetId, const QPixmap &thumbnail
     m_requestedThumbnails.remove(assetId);
     m_tileImages->finished(assetId);
     m_thumbnailRetries.remove(assetId);
+    if (!isVisible() || !m_nearTileIds.contains(assetId)) {
+        m_tileImages->tileLeft(assetId, true);
+        return;
+    }
     const QPointer<MediaTile> tile = m_tilesById.value(assetId);
     if (!tile || m_tilesById.value(assetId) != tile.data())
         return;
@@ -2381,21 +2417,30 @@ void LibraryPage::clearTimeline()
     if (m_videoHoverPreview)
         m_videoHoverPreview->stop();
 
-    for (DaySection &section : m_sections) {
-        if (section.header)
-            section.header->deleteLater();
+    for (const QString &id : std::as_const(m_nearTileIds)) {
+        if (MediaTile *tile = m_tilesById.value(id))
+            tile->hide();
+    }
+    for (const DaySection &section : std::as_const(m_sections)) {
+        if (section.header) {
+            section.header->hide();
+            m_retiredTimelineWidgets.append(section.header);
+        }
         for (MediaTile *tile : section.tiles)
-            tile->deleteLater();
+            m_retiredTimelineWidgets.append(tile);
     }
     m_sections.clear();
     m_tilesById.clear();
+    m_nearTileIds.clear();
+    m_localImages.clear();
     m_localAssetIds.clear();
     m_requestedThumbnails.clear();
     m_tileImages->clear();
     m_assets.clear();
     m_pendingTileAssets.clear();
+    m_pendingLocalAssets.clear();
     m_pendingTileIds.clear();
-    m_tilePumpScheduled = false;
+    scheduleTilePump();
     m_readyBucketAssets.clear();
     m_inflightBuckets.clear();
     m_nextBucketToRequest = 0;
@@ -2411,6 +2456,7 @@ void LibraryPage::layoutTimeline()
     const int availableWidth = qMax(240, viewportWidth - 2 * kSidePad);
 
     if (m_compactGrid) {
+        invalidateTimelineLayoutCache();
         constexpr int kGridGap = 3;
         const int startY = 8;
         const int columns = qMax(1, (availableWidth + kGridGap) / (m_tileSize + kGridGap));
@@ -2421,6 +2467,7 @@ void LibraryPage::layoutTimeline()
             if (section.header)
                 section.header->hide();
             for (MediaTile *tile : section.tiles) {
+                m_layoutTiles.append(tile);
                 const int col = index % columns;
                 const int row = index / columns;
                 tile->setGeometry(kSidePad + col * (cellSize + kGridGap),
@@ -2433,7 +2480,6 @@ void LibraryPage::layoutTimeline()
         const int reserved = estimateReservedTimelineHeight(remainingIndexedAssetCount());
         m_timelineHost->resize(viewportWidth,
                                startY + totalRows * (cellSize + kGridGap) + reserved + 16);
-        invalidateTimelineLayoutCache();
         m_layoutWasCompact = true;
         scheduleVisibleMediaUpdate();
         QTimer::singleShot(0, this, &LibraryPage::maybeLoadMore);
@@ -2443,6 +2489,7 @@ void LibraryPage::layoutTimeline()
     // Find the first section whose tile list changed (or that is new). Relayout
     // only from there so scrolling into older months doesn't reflow everything.
     int firstDirty = 0;
+    int retainedTiles = 0;
     const bool cacheValid = !m_layoutWasCompact && m_layoutViewportWidth == viewportWidth
                             && m_layoutTileSize == m_tileSize
                             && m_sectionLayoutTops.size() == m_sectionLayoutTileCounts.size();
@@ -2451,6 +2498,7 @@ void LibraryPage::layoutTimeline()
                && firstDirty < m_sections.size()
                && m_sections.at(firstDirty).tiles.size()
                       == m_sectionLayoutTileCounts.at(firstDirty)) {
+            retainedTiles += m_sectionLayoutTileCounts.at(firstDirty);
             ++firstDirty;
         }
     }
@@ -2483,6 +2531,7 @@ void LibraryPage::layoutTimeline()
 
     const qreal minRowHeight = GridZoom::minRowHeight(m_tileSize);
     const qreal maxRowHeight = GridZoom::maxRowHeight(m_tileSize);
+    m_layoutTiles.resize(retainedTiles);
     int y = 8;
     if (appendOnly) {
         y = firstDirty < m_sectionLayoutTops.size() ? m_sectionLayoutTops.at(firstDirty)
@@ -2513,6 +2562,7 @@ void LibraryPage::layoutTimeline()
         int used = 0;
         for (int i = 0; i < row.size(); ++i) {
             MediaTile *tile = row.at(i);
+            m_layoutTiles.append(tile);
             int width = qRound(tile->aspectRatio() * height);
             if (fillWidth && i == row.size() - 1)
                 width = availableWidth - used;
@@ -2591,7 +2641,7 @@ void LibraryPage::updateVisibleMedia()
     // same as being scrolled far off-screen, and clearing them here meant
     // returning from Years showed a grid of blanks until something else
     // happened to trigger a reload.
-    if (m_contentStack->currentWidget() != m_scrollArea)
+    if (!isVisible() || m_contentStack->currentWidget() != m_scrollArea)
         return;
 
     const int viewportHeight = m_scrollArea->viewport()->height();
@@ -2601,50 +2651,47 @@ void LibraryPage::updateVisibleMedia()
     const QRect keepRect(0, qMax(0, scrollTop - viewportHeight), m_timelineHost->width(),
                          viewportHeight * 3);
 
-    // Showing a tile for the first time is costly (style polish), so only tiles
-    // near the viewport are shown; a 700-photo month would otherwise stall the UI.
-    // Only toggle when the state changes — setVisible on every tile every scroll
-    // tick was itself a hitch once the timeline grew large.
-    for (MediaTile *tile : std::as_const(m_tilesById)) {
-        if (!tile)
-            continue;
-        const bool wantVisible = keepRect.intersects(tile->geometry());
-        if (tile->isVisible() != wantVisible)
-            tile->setVisible(wantVisible);
-    }
-
-    // Local Folder Sync files load from disk here; the rest go to the
-    // scheduler, nearest the middle of the screen first.
+    // Each row has a common bottom edge, in increasing order for both layouts.
+    // Avoid visiting the entire library twice on every scroll or image timer.
+    if (m_layoutTiles.isEmpty() && !m_tilesById.isEmpty() && m_layoutTimer->isActive())
+        return;
+    const auto first = std::lower_bound(
+        m_layoutTiles.cbegin(), m_layoutTiles.cend(), keepRect.top(),
+        [](const MediaTile *tile, int top) { return tile->geometry().bottom() < top; });
     const int middle = scrollTop + viewportHeight / 2;
     QList<MediaTile *> nearTiles;
-    for (auto it = m_tilesById.cbegin(); it != m_tilesById.cend(); ++it) {
-        MediaTile *tile = it.value();
-        const QString assetId = it.key();
-        if (!tile)
+    QSet<QString> nearIds;
+    for (auto it = first; it != m_layoutTiles.cend() && (*it)->y() <= keepRect.bottom(); ++it) {
+        MediaTile *tile = *it;
+        if (!keepRect.intersects(tile->geometry()))
             continue;
-
-        if (!keepRect.intersects(tile->geometry())) {
-            // Coming back to a failed tile later should try again.
-            tile->clearThumbnailError();
-            const bool hadImage = tile->hasThumbnail();
-            if (hadImage) {
-                tile->clearThumbnail();
-                m_requestedThumbnails.remove(assetId);
-            }
-            m_tileImages->tileLeft(assetId, hadImage);
-            continue;
-        }
-
-        if (m_localAssetIds.contains(assetId)) {
-            if (!tile->hasThumbnail() && !tile->hasThumbnailError() &&
-                !m_requestedThumbnails.contains(assetId)) {
-                m_requestedThumbnails.insert(assetId);
+        const QString &id = tile->asset().id;
+        nearIds.insert(id);
+        if (tile->isHidden())
+            tile->show();
+        if (m_localAssetIds.contains(id)) {
+            if (!tile->hasThumbnail() && !m_requestedThumbnails.contains(id)) {
+                m_requestedThumbnails.insert(id);
                 loadLocalThumbnail(tile, tile->asset());
             }
-            continue;
+        } else {
+            nearTiles.append(tile);
         }
-        nearTiles.append(tile);
     }
+
+    for (const QString &id : std::as_const(m_nearTileIds)) {
+        if (nearIds.contains(id))
+            continue;
+        if (MediaTile *tile = m_tilesById.value(id)) {
+            tile->hide();
+            tile->clearThumbnailError();
+            const bool hadImage = tile->hasThumbnail();
+            tile->clearThumbnail();
+            m_requestedThumbnails.remove(id);
+            m_tileImages->tileLeft(id, hadImage);
+        }
+    }
+    m_nearTileIds = std::move(nearIds);
     std::sort(nearTiles.begin(), nearTiles.end(), [middle](MediaTile *a, MediaTile *b) {
         return qAbs(a->geometry().center().y() - middle) <
                qAbs(b->geometry().center().y() - middle);
@@ -2657,9 +2704,8 @@ void LibraryPage::updateEmptyState()
 {
     // While months are still streaming in, keep the scroll view visible so the
     // reserved height from /timeline/buckets is usable immediately.
-    const bool streamingPlaceholder =
-        m_assets.isEmpty() && m_loading && !m_searchActive && !m_monthBuckets.isEmpty();
-    const bool empty = m_assets.isEmpty() && !streamingPlaceholder;
+    const bool streamingPlaceholder = m_loading && !m_searchActive && !m_monthBuckets.isEmpty();
+    const bool empty = timelineItemCount() == 0 && !streamingPlaceholder;
     // Only touch visibility of the Library page's own widgets when it's
     // actually the active stack page - otherwise this fights with
     // QStackedWidget's page management (e.g. a background new-photos poll
@@ -2708,10 +2754,10 @@ void LibraryPage::updateEndpointHint()
         return;
     if (!m_client->connection().hasLocalServerUrl())
         return;
-    if (m_assets.isEmpty())
+    if (timelineItemCount() == 0)
         return;
 
-    const QString count = tr("%n item(s)", nullptr, m_assets.size());
+    const QString count = tr("%n item(s)", nullptr, timelineItemCount());
     m_status->setText(
         m_client->usingLocalEndpoint()
             ? tr("%1 · local").arg(count)
@@ -2732,11 +2778,14 @@ void LibraryPage::handleOnlineChanged(bool online)
             m_status->setText(m_client->pendingUploadCount() > 0
                                   ? tr("Back online , resuming uploads…")
                                   : tr("Back online , refreshing…"));
-            if (m_showingCached)
+            if (m_showingCached) {
+                // The initial reachability probe can beat the asynchronous cache read.
+                m_loading = false;
                 refresh();
+            }
         }
-    } else if (!m_showingCached && !m_assets.isEmpty()) {
-        m_status->setText(tr("%n item(s) · offline", nullptr, m_assets.size()));
+    } else if (!m_showingCached && timelineItemCount() > 0) {
+        m_status->setText(tr("%n item(s) · offline", nullptr, timelineItemCount()));
     }
 }
 
@@ -3143,6 +3192,7 @@ void LibraryPage::removeAssetsFromTimeline(const QStringList &assetIds)
     if (assetIds.isEmpty())
         return;
     m_selection->remove(assetIds);
+    invalidateTimelineLayoutCache();
 
     const QSet<QString> ids(assetIds.begin(), assetIds.end());
     for (auto it = m_assets.begin(); it != m_assets.end();) {
@@ -3154,6 +3204,7 @@ void LibraryPage::removeAssetsFromTimeline(const QStringList &assetIds)
 
     for (const QString &id : ids) {
         m_requestedThumbnails.remove(id);
+        m_nearTileIds.remove(id);
         m_tileImages->tileLeft(id, true);
         if (MediaTile *tile = m_tilesById.take(id))
             tile->deleteLater();
@@ -3428,8 +3479,11 @@ void LibraryPage::hideEvent(QHideEvent *event)
     if (m_videoHoverPreview)
         m_videoHoverPreview->stop();
     QWidget::hideEvent(event);
-    for (MediaTile *tile : std::as_const(m_tilesById))
-        tile->clearThumbnail();
+    for (const QString &id : std::as_const(m_nearTileIds)) {
+        if (MediaTile *tile = m_tilesById.value(id))
+            tile->clearThumbnail();
+    }
+    m_localImages.clear();
     // Allow thumbs to be requested again on show (clearThumbnail alone left
     // ids stuck in this set and the grid stayed blank).
     m_requestedThumbnails.clear();

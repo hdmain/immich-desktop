@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 namespace Aurora {
 namespace {
@@ -37,17 +38,22 @@ FolderSyncService::FolderSyncService(ImmichClient *client, QObject *parent)
     , m_watcher(new QFileSystemWatcher(this))
     , m_scanTimer(new QTimer(this))
     , m_stabilityTimer(new QTimer(this))
+    , m_changeTimer(new QTimer(this))
 {
+    m_worker.setMaxThreadCount(1);
+    m_scanClock.start();
     m_scanTimer->setInterval(kScanIntervalMs);
-    connect(m_scanTimer, &QTimer::timeout, this, &FolderSyncService::periodicScan);
+    connect(m_scanTimer, &QTimer::timeout, this, &FolderSyncService::scanNow);
+    m_stabilityTimer->setSingleShot(true);
+    m_stabilityTimer->setTimerType(Qt::PreciseTimer);
+    connect(m_stabilityTimer, &QTimer::timeout, this, &FolderSyncService::scanNow);
 
-    m_stabilityTimer->setInterval(500);
-    connect(m_stabilityTimer, &QTimer::timeout, this, &FolderSyncService::processStableFiles);
-
+    // A copy can generate many directory notifications. Keep one pending scan.
+    m_changeTimer->setSingleShot(true);
+    m_changeTimer->setInterval(300);
+    connect(m_changeTimer, &QTimer::timeout, this, &FolderSyncService::scanNow);
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, this,
-            &FolderSyncService::handleDirectoryChanged);
-    connect(m_watcher, &QFileSystemWatcher::fileChanged, this,
-            &FolderSyncService::handleDirectoryChanged);
+            [this] { m_changeTimer->start(); });
 
     connect(m_client, &ImmichClient::uploadProgress, this,
             &FolderSyncService::handleUploadProgress);
@@ -65,17 +71,10 @@ FolderSyncService::FolderSyncService(ImmichClient *client, QObject *parent)
             &FolderSyncService::handleConfigurationChanged);
     connect(m_client, &ImmichClient::activeEndpointChanged, this,
             &FolderSyncService::handleActiveEndpointChanged);
-    connect(m_client, &ImmichClient::uploadQueueChanged, this, [this](int) {
-        refreshStatus();
-        publishLibraryPending();
-    });
+    connect(m_client, &ImmichClient::uploadQueueChanged, this, &FolderSyncService::refreshStatus);
 
     loadSyncedState();
-    rebuildWatcher();
-    refreshStatus();
-    publishLibraryPending();
-    if (m_settings.enabled)
-        QTimer::singleShot(1500, this, &FolderSyncService::scanNow);
+    resetScanning();
 }
 
 FolderSyncSettings FolderSyncService::settings() const
@@ -114,8 +113,6 @@ void FolderSyncService::setSettings(const FolderSyncSettings &settings)
     m_settings = normalized;
     m_store.saveFolderSync(m_settings);
     if (changed) {
-        for (auto it = m_pending.begin(); it != m_pending.end();)
-            it = isUnderSyncFolder(it.key()) ? std::next(it) : m_pending.erase(it);
         for (auto it = m_queued.begin(); it != m_queued.end();)
             it = isUnderSyncFolder(*it) ? std::next(it) : m_queued.erase(it);
         for (auto it = m_errors.begin(); it != m_errors.end();)
@@ -126,15 +123,8 @@ void FolderSyncService::setSettings(const FolderSyncSettings &settings)
             else
                 it = m_pendingAlbumByAssetId.erase(it);
         }
-        rebuildWatcher();
+        resetScanning();
         emit settingsChanged(m_settings);
-        refreshStatus();
-        publishLibraryPending();
-        if (m_settings.enabled)
-            scanNow();
-    } else {
-        refreshStatus();
-        publishLibraryPending();
     }
 }
 
@@ -170,60 +160,113 @@ QList<ImmichAsset> FolderSyncService::pendingLibraryAssets() const
     return m_libraryPending;
 }
 
+void FolderSyncService::resetScanning()
+{
+    ++m_scanGeneration;
+    m_scanAgain = false;
+    m_changeTimer->stop();
+    m_stabilityTimer->stop();
+    m_scanTimer->stop();
+    m_pending.clear();
+    m_missingRoot.clear();
+    m_syncedCount = 0;
+    if (m_settings.enabled) {
+        for (auto it = m_syncedFingerprints.cbegin(); it != m_syncedFingerprints.cend(); ++it)
+            if (isUnderSyncFolder(it.key()))
+                ++m_syncedCount;
+    }
+    updateWatcher({});
+    m_folderAssets.clear();
+    publishLibraryPending();
+    refreshStatus();
+    if (m_settings.enabled && !m_settings.folders.isEmpty()) {
+        m_scanTimer->start();
+        scanNow();
+    }
+}
+
 void FolderSyncService::scanNow()
 {
-    if (!m_settings.enabled || m_settings.folders.isEmpty()) {
-        refreshStatus();
-        publishLibraryPending();
+    if (!m_settings.enabled || m_settings.folders.isEmpty())
+        return;
+    if (m_scanning) {
+        m_scanAgain = true;
         return;
     }
 
-    const QStringList files = collectMediaFiles();
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    for (const QString &path : files) {
-        if (alreadySynced(path) || m_queued.contains(path))
-            continue;
-        const QFileInfo info(path);
-        if (!info.exists() || !info.isFile() || info.size() <= 0)
-            continue;
+    m_scanning = true;
+    // No widget, watcher or mutable service state is accessed by the worker.
+    // The owned pool joins before QObject teardown, and queued calls are scoped to this service.
+    m_worker.start([this, generation = m_scanGeneration, startedAt = m_scanClock.elapsed(),
+                    roots = m_settings.folderPaths(),
+                    synced = m_syncedFingerprints] {
+        auto result = scanFolders(roots, synced);
+        QMetaObject::invokeMethod(this, [this, generation, startedAt, result = std::move(result)]() mutable {
+            if (generation == m_scanGeneration)
+                applyScan(std::move(result), startedAt);
+            m_scanning = false;
+            if (std::exchange(m_scanAgain, false))
+                scanNow();
+        }, Qt::QueuedConnection);
+    });
+}
 
-        PendingFile &pending = m_pending[path];
-        if (pending.size != info.size()) {
-            pending.size = info.size();
-            pending.stableSinceMs = now;
+void FolderSyncService::applyScan(ScanResult result, qint64 startedAt)
+{
+    updateWatcher(result.directories);
+    m_missingRoot = result.missingRoot;
+    m_stabilityTimer->stop();
+    const qint64 now = m_scanClock.elapsed();
+    const bool upload = canUploadNow();
+    QHash<QString, PendingFile> pending;
+    QStringList ready;
+    qint64 delay = kStabilityMs;
+    // An upload may have completed while the snapshot was being built.
+    result.assets.removeIf([this, &result](const ImmichAsset &asset) {
+        return m_syncedFingerprints.contains(asset.localPath) &&
+               m_syncedFingerprints.value(asset.localPath) == result.fingerprints.value(asset.localPath);
+    });
+    m_folderAssets = std::move(result.assets);
+    for (const auto &asset : std::as_const(m_folderAssets)) {
+        const QString &path = asset.localPath;
+        if (!upload || asset.fileSize <= 0 || m_queued.contains(path))
+            continue;
+        const QString current = result.fingerprints.value(path);
+        PendingFile file = m_pending.value(path);
+        if (file.fingerprint != current) {
+            file = {current, now};
+            m_errors.remove(path);
+        }
+        // A slow scan may have visited this file long before the results
+        // arrived. Only count the time between two distinct observations.
+        const qint64 readyAt = file.stableSinceMs + kStabilityMs;
+        if (startedAt < readyAt) {
+            delay = qMin(delay, qMax<qint64>(0, readyAt - now));
+            pending.insert(path, file);
+        } else {
+            ready.append(path);
+            m_queued.insert(path);
             m_errors.remove(path);
         }
     }
-
-    for (auto it = m_pending.begin(); it != m_pending.end();) {
-        if (!QFileInfo::exists(it.key()))
-            it = m_pending.erase(it);
-        else
-            ++it;
-    }
-
-    if (!m_pending.isEmpty() && !m_stabilityTimer->isActive())
-        m_stabilityTimer->start();
-    processStableFiles();
+    m_pending = std::move(pending);
+    if (!m_pending.isEmpty())
+        m_stabilityTimer->start(int(delay));
+    if (!ready.isEmpty())
+        m_client->uploadAssets(ready);
     refreshStatus();
     publishLibraryPending();
-}
-
-void FolderSyncService::handleDirectoryChanged(const QString &)
-{
-    QTimer::singleShot(300, this, [this] {
-        rebuildWatcher();
-        scanNow();
-    });
 }
 
 void FolderSyncService::handleUploadProgress(const QString &filePath, qint64, qint64)
 {
     if (!isUnderSyncFolder(filePath))
         return;
-    m_lastUploadName = QFileInfo(filePath).fileName();
-    refreshStatus();
-    publishLibraryPending();
+    const QString name = QFileInfo(filePath).fileName();
+    if (m_lastUploadName != name) {
+        m_lastUploadName = name;
+        refreshStatus();
+    }
 }
 
 void FolderSyncService::handleAssetUploaded(const QString &filePath, const QString &assetId,
@@ -242,6 +285,7 @@ void FolderSyncService::handleAssetUploaded(const QString &filePath, const QStri
         publishLibraryPending();
         return;
     }
+    m_queued.insert(filePath);
     m_pendingAlbumByAssetId.insert(assetId, QFileInfo(filePath).absoluteFilePath());
     m_client->addAssetsToAlbum(albumId, {assetId});
     refreshStatus();
@@ -321,57 +365,7 @@ void FolderSyncService::handleActiveEndpointChanged(bool, const QString &)
         publishLibraryPending();
 }
 
-void FolderSyncService::processStableFiles()
-{
-    if (m_pending.isEmpty()) {
-        m_stabilityTimer->stop();
-        refreshStatus();
-        publishLibraryPending();
-        return;
-    }
-
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    QStringList ready;
-    for (auto it = m_pending.begin(); it != m_pending.end();) {
-        const QString path = it.key();
-        const QFileInfo info(path);
-        if (!info.exists() || !info.isFile() || info.size() <= 0) {
-            it = m_pending.erase(it);
-            continue;
-        }
-        if (info.size() != it->size) {
-            it->size = info.size();
-            it->stableSinceMs = now;
-            ++it;
-            continue;
-        }
-        if (now - it->stableSinceMs < kStabilityMs) {
-            ++it;
-            continue;
-        }
-        if (alreadySynced(path) || m_queued.contains(path)) {
-            it = m_pending.erase(it);
-            continue;
-        }
-        ready.append(path);
-        it = m_pending.erase(it);
-    }
-
-    if (!ready.isEmpty())
-        enqueueReadyFiles(ready);
-    if (m_pending.isEmpty())
-        m_stabilityTimer->stop();
-    refreshStatus();
-    publishLibraryPending();
-}
-
-void FolderSyncService::periodicScan()
-{
-    rebuildWatcher();
-    scanNow();
-}
-
-bool FolderSyncService::isMediaFile(const QString &path)
+bool FolderSyncService::isMediaFile(const QFileInfo &info)
 {
     static const QSet<QString> extensions = {
         QStringLiteral("jpg"),  QStringLiteral("jpeg"), QStringLiteral("png"),
@@ -383,7 +377,6 @@ bool FolderSyncService::isMediaFile(const QString &path)
         QStringLiteral("avi"),  QStringLiteral("mkv"),  QStringLiteral("webm"),
         QStringLiteral("3gp"),
     };
-    const QFileInfo info(path);
     if (!info.isFile())
         return false;
     if (info.fileName().startsWith(u'.'))
@@ -401,9 +394,8 @@ bool FolderSyncService::isVideoFile(const QString &path)
     return extensions.contains(QFileInfo(path).suffix().toLower());
 }
 
-QString FolderSyncService::fingerprint(const QString &path)
+QString FolderSyncService::fingerprint(const QFileInfo &info)
 {
-    const QFileInfo info(path);
     return QStringLiteral("%1:%2")
         .arg(info.size())
         .arg(info.lastModified().toMSecsSinceEpoch());
@@ -418,13 +410,15 @@ QString FolderSyncService::localAssetId(const QString &path)
     return QStringLiteral("local:") + QString::fromLatin1(hash);
 }
 
-ImmichAsset FolderSyncService::assetFromLocalFile(const QString &path)
+ImmichAsset FolderSyncService::assetFromLocalFile(const QFileInfo &info)
 {
     ImmichAsset asset;
-    const QFileInfo info(path);
+    const QString path = info.absoluteFilePath();
     asset.id = localAssetId(path);
     asset.localPath = info.absoluteFilePath();
     asset.fileName = info.fileName();
+    asset.fileSize = info.size();
+    asset.modifiedAt = info.lastModified();
     asset.type = isVideoFile(path) ? QStringLiteral("VIDEO") : QStringLiteral("IMAGE");
     asset.takenAt = info.birthTime().isValid() ? info.birthTime() : info.lastModified();
     asset.localSyncState = LocalSyncState::Unsaved;
@@ -477,13 +471,6 @@ QString FolderSyncService::albumIdForPath(const QString &path) const
     return bestAlbum;
 }
 
-bool FolderSyncService::alreadySynced(const QString &path) const
-{
-    const QString key = QFileInfo(path).absoluteFilePath();
-    const auto it = m_syncedFingerprints.constFind(key);
-    return it != m_syncedFingerprints.cend() && it.value() == fingerprint(path);
-}
-
 bool FolderSyncService::canUploadNow() const
 {
     if (!m_settings.enabled || !m_client->isConfigured() || !m_client->isOnline())
@@ -496,7 +483,10 @@ bool FolderSyncService::canUploadNow() const
 void FolderSyncService::markSynced(const QString &path)
 {
     const QString key = QFileInfo(path).absoluteFilePath();
-    m_syncedFingerprints.insert(key, fingerprint(path));
+    if (!m_syncedFingerprints.contains(key))
+        ++m_syncedCount;
+    m_syncedFingerprints.insert(key, fingerprint(QFileInfo(path)));
+    m_folderAssets.removeIf([&key](const ImmichAsset &asset) { return asset.localPath == key; });
     saveSyncedState();
 }
 
@@ -519,70 +509,36 @@ void FolderSyncService::loadSyncedState()
         m_syncedFingerprints.insert(it.key(), it.value().toString());
 }
 
-void FolderSyncService::saveSyncedState() const
+void FolderSyncService::saveSyncedState()
 {
-    QJsonObject files;
-    for (auto it = m_syncedFingerprints.cbegin(); it != m_syncedFingerprints.cend(); ++it)
-        files.insert(it.key(), it.value());
+    m_worker.start([path = m_stateFilePath, folders = m_settings.folderPaths(),
+                    synced = m_syncedFingerprints] {
+        QJsonObject files;
+        for (auto it = synced.cbegin(); it != synced.cend(); ++it)
+            files.insert(it.key(), it.value());
+        QJsonObject root;
+        root.insert(QStringLiteral("folders"), QJsonArray::fromStringList(folders));
+        root.insert(QStringLiteral("files"), files);
 
-    QJsonObject root;
-    root.insert(QStringLiteral("folders"),
-                QJsonArray::fromStringList(m_settings.folderPaths()));
-    root.insert(QStringLiteral("files"), files);
-
-    const QString path = m_stateFilePath;
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return;
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
-    file.commit();
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly))
+            return;
+        file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+        file.commit();
+    });
 }
 
-void FolderSyncService::rebuildWatcher()
+void FolderSyncService::updateWatcher(const QSet<QString> &directories)
 {
-    const QStringList dirs = m_watcher->directories();
-    if (!dirs.isEmpty())
-        m_watcher->removePaths(dirs);
-    const QStringList files = m_watcher->files();
-    if (!files.isEmpty())
-        m_watcher->removePaths(files);
-
-    m_scanTimer->stop();
-    if (!m_settings.enabled || m_settings.folders.isEmpty())
-        return;
-    QSet<QString> watched;
-    for (const FolderSyncFolder &folder : m_settings.folders) {
-        if (!QDir(folder.path).exists())
-            continue;
-        watched.insert(folder.path);
-        QDirIterator it(folder.path, QDir::Dirs | QDir::NoDotAndDotDot,
-                        QDirIterator::Subdirectories);
-        while (it.hasNext())
-            watched.insert(it.next());
-    }
-    if (!watched.isEmpty())
-        m_watcher->addPaths(watched.values());
-    m_scanTimer->start();
-}
-
-void FolderSyncService::enqueueReadyFiles(const QStringList &paths)
-{
-    if (!canUploadNow() || paths.isEmpty())
-        return;
-
-    QStringList toUpload;
-    toUpload.reserve(paths.size());
-    for (const QString &path : paths) {
-        if (m_queued.contains(path) || alreadySynced(path))
-            continue;
-        m_queued.insert(path);
-        m_errors.remove(path);
-        toUpload.append(path);
-    }
-    if (toUpload.isEmpty())
-        return;
-    m_client->uploadAssets(toUpload);
+    const QStringList paths = m_watcher->directories();
+    const QSet<QString> watched(paths.cbegin(), paths.cend());
+    const auto removed = watched - directories;
+    const auto added = directories - watched;
+    if (!removed.isEmpty())
+        m_watcher->removePaths(removed.values());
+    if (!added.isEmpty())
+        m_watcher->addPaths(added.values());
 }
 
 void FolderSyncService::refreshStatus()
@@ -597,12 +553,10 @@ void FolderSyncService::refreshStatus()
                   tr("Choose a folder to watch for photos and videos."));
         return;
     }
-    for (const FolderSyncFolder &folder : m_settings.folders) {
-        if (!QDir(folder.path).exists()) {
-            setStatus(FolderSyncUiStatus::Error,
-                      tr("Sync folder does not exist: %1").arg(folder.path));
-            return;
-        }
+    if (!m_missingRoot.isEmpty()) {
+        setStatus(FolderSyncUiStatus::Error,
+                  tr("Sync folder does not exist: %1").arg(m_missingRoot));
+        return;
     }
     if (!m_client->isConfigured()) {
         setStatus(FolderSyncUiStatus::Unsaved,
@@ -641,13 +595,9 @@ void FolderSyncService::refreshStatus()
         return;
     }
 
-    int syncedCount = 0;
-    for (auto it = m_syncedFingerprints.cbegin(); it != m_syncedFingerprints.cend(); ++it)
-        if (isUnderSyncFolder(it.key()))
-            ++syncedCount;
     setStatus(FolderSyncUiStatus::Saved,
               tr("Up to date with Immich (%n synced file(s)).", nullptr,
-                 syncedCount));
+                 m_syncedCount));
 }
 
 void FolderSyncService::setStatus(FolderSyncUiStatus status, const QString &message)
@@ -661,32 +611,13 @@ void FolderSyncService::setStatus(FolderSyncUiStatus status, const QString &mess
 
 void FolderSyncService::publishLibraryPending()
 {
-    QList<ImmichAsset> pending;
-    if (m_settings.enabled && !m_settings.folders.isEmpty()) {
-        const QStringList files = collectMediaFiles();
-        pending.reserve(files.size());
-        for (const QString &path : files) {
-            if (alreadySynced(path))
-                continue;
-            ImmichAsset asset = assetFromLocalFile(path);
-            const QString absolute = QFileInfo(path).absoluteFilePath();
-            const bool albumPending =
-                std::any_of(m_pendingAlbumByAssetId.cbegin(), m_pendingAlbumByAssetId.cend(),
-                            [&absolute](const QString &pendingPath) {
-                                return pendingPath == absolute;
-                            });
-            if (m_queued.contains(path) || albumPending)
-                asset.localSyncState = LocalSyncState::Saving;
-            else if (m_errors.contains(path))
-                asset.localSyncState = LocalSyncState::Error;
-            else
-                asset.localSyncState = LocalSyncState::Unsaved;
-            pending.append(asset);
-        }
-        std::sort(pending.begin(), pending.end(),
-                  [](const ImmichAsset &a, const ImmichAsset &b) {
-                      return a.takenAt > b.takenAt;
-                  });
+    QList<ImmichAsset> pending = m_folderAssets;
+    for (auto &asset : pending) {
+        // Album assignments stay in m_queued until that operation also finishes.
+        if (m_queued.contains(asset.localPath))
+            asset.localSyncState = LocalSyncState::Saving;
+        else if (m_errors.contains(asset.localPath))
+            asset.localSyncState = LocalSyncState::Error;
     }
 
     if (pending.size() == m_libraryPending.size()) {
@@ -695,7 +626,8 @@ void FolderSyncService::publishLibraryPending()
             const ImmichAsset &a = pending.at(i);
             const ImmichAsset &b = m_libraryPending.at(i);
             if (a.id != b.id || a.localSyncState != b.localSyncState ||
-                a.localPath != b.localPath) {
+                a.localPath != b.localPath || a.fileSize != b.fileSize ||
+                a.modifiedAt != b.modifiedAt) {
                 same = false;
                 break;
             }
@@ -708,27 +640,45 @@ void FolderSyncService::publishLibraryPending()
     emit pendingLibraryAssetsChanged();
 }
 
-QStringList FolderSyncService::collectMediaFiles() const
+FolderSyncService::ScanResult FolderSyncService::scanFolders(
+    const QStringList &roots, const QHash<QString, QString> &synced)
 {
-    QStringList result;
+    ScanResult result;
     QSet<QString> seen;
-    for (const FolderSyncFolder &folder : m_settings.folders) {
-        QDirIterator it(folder.path,
-                    QDir::Files | QDir::Readable | QDir::NoDotAndDotDot,
-                    QDirIterator::Subdirectories);
+    for (const QString &root : roots) {
+        if (!QDir(root).exists()) {
+            if (result.missingRoot.isEmpty())
+                result.missingRoot = root;
+            continue;
+        }
+        result.directories.insert(root);
+        QDirIterator it(root, QDir::Dirs | QDir::Files | QDir::Readable | QDir::NoDotAndDotDot,
+                        QDirIterator::Subdirectories);
         while (it.hasNext()) {
-            const QString path = QFileInfo(it.next()).absoluteFilePath();
+            it.next();
+            const auto info = it.fileInfo();
+            const QString path = info.absoluteFilePath();
+            if (info.isDir()) {
+                result.directories.insert(path);
+                continue;
+            }
 #ifdef Q_OS_WIN
             const QString key = path.toCaseFolded();
 #else
-            const QString key = path;
+            const QString &key = path;
 #endif
-            if (isMediaFile(path) && !seen.contains(key)) {
-                seen.insert(key);
-                result.append(path);
-            }
+            if (seen.contains(key) || !isMediaFile(info))
+                continue;
+            seen.insert(key);
+            const QString current = fingerprint(info);
+            if (synced.value(path) == current)
+                continue;
+            result.fingerprints.insert(path, current);
+            result.assets.append(assetFromLocalFile(info));
         }
     }
+    std::sort(result.assets.begin(), result.assets.end(),
+              [](const ImmichAsset &a, const ImmichAsset &b) { return a.takenAt > b.takenAt; });
     return result;
 }
 

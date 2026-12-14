@@ -401,7 +401,7 @@ AppearancePage::AppearancePage(ThemeManager *themeManager, ImmichClient *client,
     connect(m_themeManager, &ThemeManager::appearanceChanged, this,
             [this] { syncControls(); });
     syncControls();
-    refreshCacheSize();
+    m_cacheSizePool.setMaxThreadCount(1);
 }
 
 void AppearancePage::startThumbnailPrefetch()
@@ -425,9 +425,15 @@ void AppearancePage::refreshCacheSize()
 {
     const QString cacheRoot =
         QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    const qint64 bytes = directorySizeBytes(cacheRoot);
-    m_cacheSizeLabel->setText(tr("Cache size: %1").arg(formatBytes(bytes)));
     m_cacheSizeLabel->setToolTip(cacheRoot);
+    // Count only on demand. A large thumbnail cache can contain thousands of files.
+    m_cacheSizePool.clear();
+    m_cacheSizePool.start([this, cacheRoot] {
+        const qint64 bytes = directorySizeBytes(cacheRoot);
+        QMetaObject::invokeMethod(this, [this, bytes] {
+            m_cacheSizeLabel->setText(tr("Cache size: %1").arg(formatBytes(bytes)));
+        }, Qt::QueuedConnection);
+    });
 }
 
 void AppearancePage::saveCloseToTray(bool enabled)

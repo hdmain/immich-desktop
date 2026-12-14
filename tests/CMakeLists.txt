@@ -90,6 +90,11 @@ target_link_libraries(ProfileTest PRIVATE immich_app Qt6::Test)
 add_test(NAME ProfileTest COMMAND ProfileTest)
 set_tests_properties(ProfileTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+qt_add_executable(BackgroundWorkTest BackgroundWorkTest.cpp ${CMAKE_SOURCE_DIR}/resources/resources.qrc)
+target_link_libraries(BackgroundWorkTest PRIVATE immich_app Qt6::Test)
+add_test(NAME BackgroundWorkTest COMMAND BackgroundWorkTest)
+set_tests_properties(BackgroundWorkTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 qt_add_executable(TileSelectionTest
     TileSelectionTest.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/TileSelection.cpp
