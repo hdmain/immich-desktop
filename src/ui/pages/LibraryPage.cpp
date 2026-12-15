@@ -146,7 +146,11 @@ LibraryPage::LibraryPage(ThemeManager *themeManager, ImmichClient *client,
     m_localImages.setMaxThreadCount(2);
     m_layoutTimer->setSingleShot(true);
     m_layoutTimer->setInterval(40);
-    connect(m_layoutTimer, &QTimer::timeout, this, &LibraryPage::layoutTimeline);
+    connect(m_layoutTimer, &QTimer::timeout, this, [this] {
+        layoutTimeline();
+        if (m_restoreScroll >= 0 && m_pendingTileAssets.isEmpty())
+            m_scrollArea->verticalScrollBar()->setValue(std::exchange(m_restoreScroll, -1));
+    });
     m_visibilityTimer->setSingleShot(true);
     m_visibilityTimer->setInterval(60);
     connect(m_visibilityTimer, &QTimer::timeout,
@@ -635,6 +639,13 @@ LibraryPage::LibraryPage(ThemeManager *themeManager, ImmichClient *client,
         applySearch();
     });
     connect(m_client, &ImmichClient::assetsLoaded, this, &LibraryPage::showAssets);
+    connect(m_client, &ImmichClient::searchTotalLoaded, this,
+            [this](const QString &query, int total) {
+                if (!m_searchActive || query != m_searchQuery)
+                    return;
+                m_searchTotal = total;
+                updateSearchStatus();
+            });
     connect(m_client, &ImmichClient::timelineBucketsLoaded,
             this, &LibraryPage::handleTimelineBucketsLoaded);
     connect(m_client, &ImmichClient::timelineBucketLoaded,
@@ -700,6 +711,7 @@ LibraryPage::LibraryPage(ThemeManager *themeManager, ImmichClient *client,
                     if (ids.contains(asset.id))
                         asset.favorite = favorite;
                 }
+                m_timelineSnapshot.reset();
                 for (const QString &id : assetIds) {
                     if (MediaTile *tile = m_tilesById.value(id)) {
                         ImmichAsset asset = tile->asset();
@@ -816,6 +828,7 @@ void LibraryPage::refresh()
 {
     if (m_loading)
         return;
+    m_timelineSnapshot.reset();
     if (m_shuffled) {
         shuffle();
         return;
@@ -909,6 +922,9 @@ void LibraryPage::kickTimelineBucketFetches()
 
 int LibraryPage::remainingIndexedAssetCount() const
 {
+    // Paged lists don't use the timeline's month index.
+    if (m_searchActive || listSortActive() || m_shuffled)
+        return 0;
     int remaining = 0;
     for (int i = m_flushedBucketCount; i < m_monthBuckets.size(); ++i)
         remaining += m_monthBuckets.at(i).count;
@@ -1014,10 +1030,25 @@ void LibraryPage::applySearch()
     if (query == m_searchQuery && options == m_searchOptions)
         return;
     m_searchQuery = query;
+    m_searchTotal = -1;
     m_searchOptions = options;
     QJsonObject filters = options;
     filters.remove(QStringLiteral("mode"));
+    const bool wasSearching = m_searchActive;
     m_searchActive = !query.isEmpty() || !filters.isEmpty();
+    if (m_searchActive && !wasSearching && !m_shuffled && !listSortActive() &&
+        !m_monthBuckets.isEmpty()) {
+        TimelineSnapshot snapshot;
+        for (const ImmichAsset &asset : std::as_const(m_assets)) {
+            if (!asset.isLocalPending())
+                snapshot.assets.append(asset);
+        }
+        snapshot.assets += m_pendingTileAssets;
+        snapshot.buckets = m_monthBuckets;
+        snapshot.flushedBuckets = m_flushedBucketCount;
+        snapshot.scroll = m_scrollArea->verticalScrollBar()->value();
+        m_timelineSnapshot = snapshot;
+    }
     // Immich can't shuffle search results, so search leaves the shuffled view.
     m_shuffled = false;
     m_shuffleButton->setVisible(!m_searchActive);
@@ -1028,7 +1059,10 @@ void LibraryPage::applySearch()
     // Clearing search must return to timeline buckets, not flat /search/metadata.
     if (!m_searchActive && m_client->isOnline()) {
         m_loading = false; // allow refresh() even if a search request is still in flight
-        refresh();
+        if (m_timelineSnapshot)
+            restoreTimeline();
+        else
+            refresh();
         return;
     }
     requestPage(1, false);
@@ -1495,6 +1529,7 @@ void LibraryPage::setSort(const AssetSort &sort)
     if (sort == m_sort)
         return;
     m_sort = sort;
+    m_timelineSnapshot.reset();
     AppSettings().saveSort(QStringLiteral("library"), sort);
     updateSortButton();
     if (m_searchActive)
@@ -1594,8 +1629,7 @@ void LibraryPage::showAssets(const QList<ImmichAsset> &assets, const QString &ne
     m_autoRefreshPending = false;
     m_refreshButton->setEnabled(true);
     if (m_searchActive) {
-        m_status->setText(m_searchQuery.isEmpty() ? tr("%n filtered result(s)", nullptr, timelineItemCount())
-            : tr("%n result(s) for “%1”", nullptr, timelineItemCount()).arg(m_searchQuery));
+        updateSearchStatus();
     } else if (fromCache) {
         m_status->setText(tr("%n cached item(s) · offline", nullptr, timelineItemCount()));
     } else {
@@ -1605,6 +1639,25 @@ void LibraryPage::showAssets(const QList<ImmichAsset> &assets, const QString &ne
     scheduleLayout();
     updateEmptyState();
     updateAutoCheckTimer();
+}
+
+void LibraryPage::updateSearchStatus()
+{
+    const bool contextSearch = !m_searchQuery.isEmpty() &&
+                               m_searchOptions.value(QStringLiteral("mode")).toString().isEmpty();
+    if (contextSearch) {
+        // It ranks the whole library, so there's no number of hits.
+        m_status->setText(tr("Best matches for “%1”").arg(m_searchQuery));
+        return;
+    }
+    const int count = m_searchTotal >= 0 ? m_searchTotal : timelineItemCount();
+    if (m_searchTotal < 0 && !m_nextPage.isEmpty()) {
+        m_status->setText(m_searchQuery.isEmpty() ? tr("%n+ filtered results", nullptr, count)
+            : tr("%n+ results for “%1”", nullptr, count).arg(m_searchQuery));
+    } else {
+        m_status->setText(m_searchQuery.isEmpty() ? tr("%n filtered result(s)", nullptr, count)
+            : tr("%n result(s) for “%1”", nullptr, count).arg(m_searchQuery));
+    }
 }
 
 void LibraryPage::appendAssetsToTimeline(const QList<ImmichAsset> &assets)
@@ -2274,6 +2327,31 @@ void LibraryPage::jumpToDate(const QDate &day)
     }
     updateTimelineLoadingStatus();
     kickTimelineBucketFetches();
+}
+
+void LibraryPage::restoreTimeline()
+{
+    const TimelineSnapshot snapshot = *std::exchange(m_timelineSnapshot, std::nullopt);
+    clearTimeline();
+    ++m_timelineEpoch; // Months still loading belong to the old timeline.
+    m_monthBuckets = snapshot.buckets;
+    m_flushedBucketCount = snapshot.flushedBuckets;
+    m_nextBucketToRequest = snapshot.flushedBuckets;
+    m_pendingScrollToDate = QDate();
+    syncPendingLocalAssets();
+    appendAssetsToTimeline(snapshot.assets);
+    m_restoreScroll = snapshot.scroll;
+    m_loading = m_flushedBucketCount < m_monthBuckets.size();
+    m_refreshButton->setEnabled(!m_loading);
+    if (m_loading) {
+        updateTimelineLoadingStatus();
+        kickTimelineBucketFetches();
+    } else {
+        m_status->setText(tr("%n item(s)", nullptr, timelineItemCount()));
+    }
+    updateEmptyState();
+    updateAutoCheckTimer();
+    scheduleLayout();
 }
 
 void LibraryPage::scrollToPendingDate()
@@ -3195,6 +3273,7 @@ void LibraryPage::removeAssetsFromTimeline(const QStringList &assetIds)
     invalidateTimelineLayoutCache();
 
     const QSet<QString> ids(assetIds.begin(), assetIds.end());
+    m_timelineSnapshot.reset();
     for (auto it = m_assets.begin(); it != m_assets.end();) {
         if (ids.contains(it->id))
             it = m_assets.erase(it);

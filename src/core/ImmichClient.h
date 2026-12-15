@@ -167,6 +167,7 @@ signals:
     void activeEndpointChanged(bool usingLocal, const QString &activeUrl);
     void onlineChanged(bool online);
     void connectionTested(bool success, const QString &message);
+    void searchTotalLoaded(const QString &query, int total);
     void assetsLoaded(const QList<Aurora::ImmichAsset> &assets, const QString &nextPage,
                       const QString &query, bool fromCache = false);
     // The sort is the one requested, so callers can drop results of an older sort.
