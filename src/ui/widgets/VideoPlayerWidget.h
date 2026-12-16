@@ -9,6 +9,7 @@ class QLabel;
 class QMediaPlayer;
 class QPushButton;
 class QSlider;
+class QTimer;
 class QVideoSink;
 
 namespace Aurora {
@@ -32,6 +33,8 @@ protected:
 
 private:
     void play();
+    void seekToSlider();
+    void finishPreview();
     void updatePlaybackButton();
     void updatePosition(qint64 position);
     void updateOverlay();
@@ -47,10 +50,15 @@ private:
     QPushButton *m_overlayButton;
     QPushButton *m_playButton;
     QSlider *m_positionSlider;
+    QTimer *m_scrubTimer;
+    QTimer *m_previewTimer;
     QSlider *m_volumeSlider;
     QLabel *m_timeLabel;
     QLabel *m_statusLabel;
     bool m_seeking = false;
+    bool m_previewPlaying = false;
+    bool m_wasMuted = false;
+    qint64 m_previewTarget = -1;
     bool m_sourceSet = false;
 };
 

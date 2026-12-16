@@ -30,6 +30,8 @@ VideoPlayerWidget::VideoPlayerWidget(ImmichClient *client, QWidget *parent)
     , m_overlayButton(new QPushButton(this))
     , m_playButton(new QPushButton(this))
     , m_positionSlider(new QSlider(Qt::Horizontal, this))
+    , m_scrubTimer(new QTimer(this))
+    , m_previewTimer(new QTimer(this))
     , m_volumeSlider(new QSlider(Qt::Horizontal, this))
     , m_timeLabel(new QLabel(QStringLiteral("0:00 / 0:00"), this))
     , m_statusLabel(new QLabel(this))
@@ -91,22 +93,55 @@ VideoPlayerWidget::VideoPlayerWidget(ImmichClient *client, QWidget *parent)
     connect(m_volumeSlider, &QSlider::valueChanged, this, [this](int value) {
         m_audio->setVolume(value / 100.0f);
     });
+    m_scrubTimer->setSingleShot(true);
+    m_scrubTimer->setInterval(80);
+    connect(m_scrubTimer, &QTimer::timeout, this, &VideoPlayerWidget::seekToSlider);
+    m_previewTimer->setSingleShot(true);
+    connect(m_previewTimer, &QTimer::timeout, this, [this] {
+        // Some backends only deliver the first frame after a seek when decoding
+        // resumes. Give native paused seeking a chance before a silent step.
+        if (m_previewPlaying || m_player->playbackState() != QMediaPlayer::PausedState) {
+            finishPreview();
+            return;
+        }
+        m_previewPlaying = true;
+        m_wasMuted = m_audio->isMuted();
+        m_audio->setMuted(true);
+        m_previewTimer->start(1000);
+        m_player->play();
+    });
     connect(m_positionSlider, &QSlider::sliderPressed, this, [this] {
         m_seeking = true;
     });
-    connect(m_positionSlider, &QSlider::sliderReleased, this, [this] {
-        if (m_player->duration() > 0) {
-            m_player->setPosition(
-                (m_positionSlider->value() * m_player->duration()) / 1000);
+    connect(m_positionSlider, &QSlider::actionTriggered, this, [this] {
+        // sliderPosition already holds the new position for clicks and wheel steps.
+        if (!m_seeking)
+            seekToSlider();
+        else if (m_player->playbackState() == QMediaPlayer::PausedState || m_previewPlaying) {
+            if (!m_scrubTimer->isActive())
+                m_scrubTimer->start();
         }
+    });
+    connect(m_positionSlider, &QSlider::sliderReleased, this, [this] {
+        m_scrubTimer->stop();
+        seekToSlider();
         m_seeking = false;
     });
     connect(m_sink, &QVideoSink::videoFrameChanged, this,
             [this](const QVideoFrame &frame) {
+                if (!frame.isValid())
+                    return;
+                if (m_previewTarget >= 0 &&
+                    ((frame.endTime() >= 0 && frame.endTime() < m_previewTarget * 1000) ||
+                     frame.startTime() > (m_previewTarget + 250) * 1000))
+                    return;
                 QVideoFrame copy(frame);
                 const QImage image = copy.toImage();
-                if (!image.isNull())
+                if (!image.isNull()) {
                     m_video->setFrame(image);
+                    if (m_previewTarget >= 0)
+                        finishPreview();
+                }
             });
     connect(m_player, &QMediaPlayer::positionChanged,
             this, &VideoPlayerWidget::updatePosition);
@@ -115,6 +150,8 @@ VideoPlayerWidget::VideoPlayerWidget(ImmichClient *client, QWidget *parent)
         updatePosition(m_player->position());
     });
     connect(m_player, &QMediaPlayer::playbackStateChanged, this, [this] {
+        if (m_previewPlaying)
+            return;
         updatePlaybackButton();
         updateOverlay();
     });
@@ -140,6 +177,7 @@ VideoPlayerWidget::VideoPlayerWidget(ImmichClient *client, QWidget *parent)
             });
     connect(m_player, &QMediaPlayer::errorOccurred, this,
             [this](QMediaPlayer::Error, const QString &message) {
+                finishPreview();
                 m_statusLabel->setText(
                     message.isEmpty() ? tr("Video playback failed.") : message);
                 m_statusLabel->show();
@@ -174,8 +212,41 @@ void VideoPlayerWidget::setPoster(const QPixmap &poster)
         m_video->setFrame(poster.toImage());
 }
 
+void VideoPlayerWidget::seekToSlider()
+{
+    const qint64 duration = m_player->duration();
+    if (duration <= 0 || !m_player->isSeekable())
+        return;
+    const bool paused = m_previewPlaying || m_player->playbackState() == QMediaPlayer::PausedState;
+    const qint64 requested = m_positionSlider->sliderPosition() * duration / 1000;
+    const qint64 target = paused ? qMin(requested, duration - 1) : requested;
+    if (target == m_previewTarget || (m_previewTarget < 0 && target == m_player->position()))
+        return;
+    finishPreview();
+    if (paused) {
+        m_previewTarget = target;
+        m_previewTimer->start(250);
+    }
+    m_player->setPosition(target);
+}
+
+void VideoPlayerWidget::finishPreview()
+{
+    m_previewTimer->stop();
+    m_previewTarget = -1;
+    if (!m_previewPlaying)
+        return;
+    m_previewPlaying = false;
+    if (m_player->playbackState() == QMediaPlayer::PlayingState)
+        m_player->pause();
+    m_audio->setMuted(m_wasMuted);
+    updatePlaybackButton();
+    updateOverlay();
+}
+
 void VideoPlayerWidget::play()
 {
+    finishPreview();
     if (!m_sourceSet) {
         const QUrl streamUrl = m_client->videoStreamUrl(m_asset.id);
         if (!streamUrl.isValid()) {
@@ -192,7 +263,7 @@ void VideoPlayerWidget::play()
 
 void VideoPlayerWidget::togglePlayback()
 {
-    if (m_player->playbackState() == QMediaPlayer::PlayingState)
+    if (!m_previewPlaying && m_player->playbackState() == QMediaPlayer::PlayingState)
         m_player->pause();
     else
         play();
@@ -200,6 +271,9 @@ void VideoPlayerWidget::togglePlayback()
 
 void VideoPlayerWidget::stop()
 {
+    m_scrubTimer->stop();
+    m_seeking = false;
+    finishPreview();
     m_player->stop();
     m_player->setSource(QUrl());
     m_sourceSet = false;
