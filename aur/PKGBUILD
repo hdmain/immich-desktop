@@ -11,7 +11,7 @@ depends=('hicolor-icon-theme' 'libjxl' 'maplibre-native-qt' 'qt6-imageformats' '
 makedepends=('cmake' 'ninja' 'pkgconf' 'qt6-tools')
 checkdepends=('python')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('c3d5d8749ba78885c2760decd35a910539c53ed5f8d197aaac8dd823bf07b0db')
+sha256sums=('5cbdb532e124ac4c0335d6bad748cb00e2de1b3b84fe597785292d62a216eb16')
 
 build() {
   cmake -S "$pkgname-$pkgver" -B build -G Ninja \
