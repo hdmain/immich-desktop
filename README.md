@@ -84,7 +84,7 @@ winget install immich-desktop
 (Package id is `hdmain.immich-desktop`; `immich-desktop` is the winget moniker.)
 
 Or grab Windows (`.exe` / `.msi`), Linux `.deb`, or AppImage (`x86_64` / `aarch64`)
-from the [latest release](https://github.com/hdmain/immich-desktop/releases/latest) (currently **v0.2.6**).
+from the [latest release](https://github.com/hdmain/immich-desktop/releases/latest) (currently **v0.2.7**).
 Snap Store ships `amd64` and `arm64`.
 
 ## How to run
@@ -225,7 +225,7 @@ Options for distribution packages:
 | `IMMICH_ENABLE_MAP` | `OFF` | Maps (Map page, info panel, location picker) with MapLibre Native Qt; without it, locations are set by place search or coordinates |
 | `IMMICH_BUNDLE_MAPLIBRE` | `OFF` | Install MapLibre's libraries with the app, for packages that ship it instead of depending on a system package |
 | `IMMICH_EXECUTABLE_NAME` | `immich` | Name of the installed executable (the `.desktop` file follows it) |
-| `IMMICH_BUILD_INFO` | empty | Shown after the version, e.g. `AUR` or `beta 1a2b3c4` → "v0.2.6 (AUR)" |
+| `IMMICH_BUILD_INFO` | empty | Shown after the version, e.g. `AUR` or `beta 1a2b3c4` → "v0.2.7 (AUR)" |
 
 ## Project layout
 
