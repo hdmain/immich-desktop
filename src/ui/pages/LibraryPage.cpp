@@ -3137,15 +3137,23 @@ void LibraryPage::handleAssetOriginalFetched(const QString &assetId, const QByte
     if (assetId != m_copyInFlightAssetId)
         return;
 
-    QImage image;
-    if (!image.loadFromData(bytes)) {
+    QBuffer source;
+    source.setData(bytes);
+    source.open(QIODevice::ReadOnly);
+    QImageReader reader(&source);
+    reader.setAutoTransform(true);
+    const bool transformed = reader.transformation() != QImageIOHandler::TransformationNone;
+    const QImage image = reader.read();
+    if (image.isNull()) {
         // Qt can't read every original (HEIC, RAW); Immich's preview is a JPEG.
         m_copyFromPreview = true;
         m_copyFellBack = true;
         m_client->loadPreview(assetId);
         return;
     }
-    finishCopy(assetId, image, bytes, contentType);
+    // Some paste targets prefer the original JPEG but ignore its EXIF orientation.
+    // Offer only the upright bitmap and PNG when the pixels needed transforming.
+    finishCopy(assetId, image, bytes, transformed ? QString() : contentType);
 }
 
 void LibraryPage::finishCopy(const QString &assetId, const QImage &image,

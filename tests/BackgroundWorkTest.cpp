@@ -6,6 +6,8 @@
 #include "ui/widgets/MediaTile.h"
 
 #include <QBuffer>
+#include <QClipboard>
+#include <QMimeData>
 #include <QDir>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -69,6 +71,45 @@ private slots:
             QVERIFY(path.endsWith(QStringLiteral("/profiles/") + m_profile));
             if (QDir(path).exists())
                 QVERIFY(QDir(path).removeRecursively());
+        }
+    }
+
+    void fullSizeCopyAppliesExifOrientation()
+    {
+        if (QGuiApplication::platformName() != "offscreen")
+            QSKIP("Use the offscreen clipboard to avoid replacing user data.");
+        configure();
+        ThemeManager theme;
+        theme.initialize();
+        ImmichClient client;
+        LibraryPage page(&theme, &client, nullptr);
+        const auto asset = photo(0);
+        QImage source(640, 320, QImage::Format_RGB32);
+        source.fill(Qt::red);
+        for (int y = 0; y < source.height(); ++y)
+            for (int x = 320; x < source.width(); ++x)
+                source.setPixelColor(x, y, Qt::blue);
+        QByteArray jpeg;
+        QBuffer buffer(&jpeg);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(source.save(&buffer, "JPEG"));
+        buffer.close();
+        page.copyAsset(asset);
+        client.assetOriginalFetched(asset.id, jpeg, "image/jpeg");
+        auto *clipboard = QGuiApplication::clipboard();
+        QCOMPARE(clipboard->mimeData()->data("image/jpeg"), jpeg);
+
+        // EXIF APP1 with a single orientation tag (6 = 90 degrees clockwise).
+        jpeg.insert(2, QByteArray::fromHex(
+            "ffe1002245786966000049492a0008000000010012010300010000000600000000000000"));
+        page.copyAsset(asset);
+        client.assetOriginalFetched(asset.id, jpeg, "image/jpeg");
+        QVERIFY(!clipboard->mimeData()->hasFormat("image/jpeg"));
+        const auto png = QImage::fromData(clipboard->mimeData()->data("image/png"));
+        for (const auto &image : {clipboard->image(), png}) {
+            QCOMPARE(image.size(), QSize(320, 640));
+            QVERIFY(image.pixelColor(160, 80).red() > 200);
+            QVERIFY(image.pixelColor(160, 560).blue() > 200);
         }
     }
 
