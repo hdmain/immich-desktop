@@ -16,6 +16,10 @@
 #include <QWindow>
 #include <QtMath>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
 namespace Aurora {
 
 TopBar::TopBar(ThemeManager *themeManager, QWidget *parent)
@@ -151,12 +155,20 @@ void TopBar::mousePressEvent(QMouseEvent *event)
 
 void TopBar::toggleMaximized()
 {
+#ifdef Q_OS_WIN
+    // Qt only stretches a visible frameless window over the work area instead of
+    // maximizing it, so Windows would forget the state on minimize. Ask it directly.
+    const HWND handle = reinterpret_cast<HWND>(window()->winId());
+    if (IsWindow(handle)) {
+        ShowWindow(handle, IsZoomed(handle) ? SW_RESTORE : SW_MAXIMIZE);
+        return;
+    }
+#endif
     if (window()->isMaximized()) {
         window()->showNormal();
     } else {
         window()->showMaximized();
     }
-    refreshIcons();
 }
 
 void TopBar::refreshLogo()

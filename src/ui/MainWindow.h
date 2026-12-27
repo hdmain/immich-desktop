@@ -31,6 +31,9 @@ public:
                         ImmichClient *immichClient, FolderSyncService *folderSync,
                         QWidget *parent = nullptr);
 
+    // Position, size and maximized state, for handing over to a new window.
+    QByteArray savePlacement() const;
+    void restorePlacement(const QByteArray &data);
     void raiseToFront();
     void scheduleStartupUpdateCheck();
     void scheduleGitHubStarPrompt();

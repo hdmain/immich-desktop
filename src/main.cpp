@@ -118,7 +118,7 @@ int main(int argc, char *argv[])
             firstSession && launchedFromAutoStart && Aurora::AppSettings().loadWindow().closeToTray &&
             QSystemTrayIcon::isSystemTrayAvailable();
         if (!windowGeometry.isEmpty())
-            windows.window()->restoreGeometry(windowGeometry);
+            windows.window()->restorePlacement(windowGeometry);
         if (startHidden)
             windows.window()->hide();
         else
@@ -130,7 +130,7 @@ int main(int argc, char *argv[])
         }
 
         exitCode = application.exec();
-        windowGeometry = windows.window()->saveGeometry();
+        windowGeometry = windows.window()->savePlacement();
         firstSession = false;
     } while ([&] {
         if (exitCode != Aurora::AppSettings::ProfileSwitchExitCode)

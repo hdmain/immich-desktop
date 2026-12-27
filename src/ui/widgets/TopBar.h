@@ -18,6 +18,7 @@ public:
     void refreshProfiles();
     void setPageTitle(const QString &title);
     void setUpdateAvailable(bool available, const QString &version = {});
+    void refreshIcons();
 
 signals:
     void updatesRequested();
@@ -28,7 +29,6 @@ protected:
 
 private:
     void toggleMaximized();
-    void refreshIcons();
     void refreshLogo();
 
     ThemeManager *m_themeManager;

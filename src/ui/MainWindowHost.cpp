@@ -48,13 +48,13 @@ void MainWindowHost::applyLanguage(const QString &language)
 
 void MainWindowHost::reloadLanguage(const QString &language)
 {
-    const QByteArray geometry = m_window->saveGeometry();
+    const QByteArray geometry = m_window->savePlacement();
     const bool visible = m_window->isVisible();
     m_window->hide();
     m_window.reset();
     m_localization->initialize(language);
     createWindow();
-    m_window->restoreGeometry(geometry);
+    m_window->restorePlacement(geometry);
     m_window->showAppearanceSettings();
     if (visible)
         m_window->show();

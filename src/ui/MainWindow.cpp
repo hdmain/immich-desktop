@@ -407,6 +407,44 @@ void MainWindow::setupTrayIcon()
     m_trayIcon->show();
 }
 
+// saveGeometry() is not used on Windows: Qt subtracts a frame this window does
+// not draw from a maximized window's normal size, shrinking it on every round.
+QByteArray MainWindow::savePlacement() const
+{
+#ifdef Q_OS_WIN
+    WINDOWPLACEMENT placement{};
+    placement.length = sizeof(placement);
+    // Fails without a real window behind it (offscreen platform in tests).
+    if (GetWindowPlacement(reinterpret_cast<HWND>(internalWinId()), &placement))
+        return QByteArray(reinterpret_cast<const char *>(&placement), sizeof(placement));
+#endif
+    return saveGeometry();
+}
+
+void MainWindow::restorePlacement(const QByteArray &data)
+{
+#ifdef Q_OS_WIN
+    WINDOWPLACEMENT placement{};
+    if (data.size() == qsizetype(sizeof(placement)))
+        memcpy(&placement, data.constData(), sizeof(placement));
+    if (placement.length != sizeof(placement)) {
+        restoreGeometry(data);
+        return;
+    }
+    const bool maximized = placement.showCmd == SW_SHOWMAXIMIZED ||
+                           (placement.showCmd == SW_SHOWMINIMIZED &&
+                            (placement.flags & WPF_RESTORETOMAXIMIZED));
+    // Apply while still hidden; showing the window stays the caller's choice.
+    placement.showCmd = SW_HIDE;
+    placement.flags = 0;
+    SetWindowPlacement(reinterpret_cast<HWND>(winId()), &placement);
+    if (maximized)
+        setWindowState(windowState() | Qt::WindowMaximized);
+#else
+    restoreGeometry(data);
+#endif
+}
+
 void MainWindow::raiseToFront()
 {
     // Only lift minimization; a fullscreen or maximized window keeps its state.
@@ -663,6 +701,17 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr
     auto *nativeMessage = static_cast<MSG *>(message);
     if (nativeMessage->message == WM_NCCALCSIZE && nativeMessage->wParam) {
         // Keep a frameless client area while retaining WS_THICKFRAME for resizing.
+        // A maximized window hangs its frame off the screen, so clip the client
+        // area to the work area or the edges of the UI are cut off.
+        if (IsZoomed(nativeMessage->hwnd)) {
+            auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(nativeMessage->lParam);
+            MONITORINFO monitor{};
+            monitor.cbSize = sizeof(monitor);
+            const HMONITOR handle =
+                MonitorFromRect(&params->rgrc[0], MONITOR_DEFAULTTONEAREST);
+            if (GetMonitorInfo(handle, &monitor))
+                params->rgrc[0] = monitor.rcWork;
+        }
         *result = 0;
         return true;
     }
@@ -701,6 +750,8 @@ void MainWindow::changeEvent(QEvent *event)
     if (event->type() == QEvent::WindowStateChange) {
         applyWindowCorners();
         updateResizeHandles();
+        // The system can change the state too (Win+arrows, snapping, taskbar).
+        m_topBar->refreshIcons();
         if (isMinimized())
             releaseIdleMemory();
     }
