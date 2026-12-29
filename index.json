@@ -1,26 +1,26 @@
 {
   "version": 1,
-  "sourceRevision": "aa55697e5a9dcc0bed930bd3669d55231c6b89c1",
+  "sourceRevision": "dcbe77a55e6e01fbcf28fc2b87ee63ab01c617d5",
   "catalogs": {
     "de": {
-      "sha256": "6d7ae060643455e84f091030cdc6e7162b20069e3c29049667395e95a907b0da",
-      "size": 16417
+      "sha256": "c9361bdd3b4c375d532b2016e8c594afec1965f567d15ec1d673c5e1b6de755e",
+      "size": 15964
     },
     "en": {
-      "sha256": "6fcb268ede8a641d6f54a05edcdeef5117927670c3165606bae0be67431ae496",
-      "size": 86045
+      "sha256": "9b22cc53a0958bc1260c1fbcb769240e7889d098e74c391c8a651017254b66e3",
+      "size": 85694
     },
     "fr": {
-      "sha256": "381d7a5ffceab9e80e3c8410ea9738fc169ea09c20a41c7335967395231ce4e2",
-      "size": 16635
+      "sha256": "8066590b9e7e74ded77fa0e002b59101dcff711845f9712a8b92ade61f7c3082",
+      "size": 16172
     },
     "pl": {
-      "sha256": "672569d579df7cde3be07d7a6c4ff8887dbb02996480e5be03086623861eee8a",
-      "size": 83652
+      "sha256": "5bad041c3ae95f008c77ca2f13aa3dd42ddf462a63284108635bcb52f5ceaf54",
+      "size": 83128
     },
     "zh_CN": {
-      "sha256": "9aec5415691ec87d20fed0382c60c54db86f801b269fa62f4cfe55b7f941e9d7",
-      "size": 57088
+      "sha256": "23dafd2d62881d87224b9723c83413a4b647a462e329224c0ec26c0eca373269",
+      "size": 56914
     }
   }
 }
