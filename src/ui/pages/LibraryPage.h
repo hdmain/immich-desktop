@@ -45,6 +45,7 @@ class DayHeader;
 class MediaTile;
 class MediaViewerDialog;
 class DownloadJob;
+class UploadStatus;
 class SelectionBar;
 class SortButton;
 class SummaryTile;
@@ -116,15 +117,12 @@ private slots:
     void handleAssetInfoFailed(const QString &assetId, const QString &message);
     void pasteFromClipboard();
     void handleAssetsDeleted(const QStringList &assetIds, bool permanent);
-    void handleUploadProgress(const QString &filePath, qint64 bytesSent, qint64 bytesTotal);
-    void handleAssetUploaded(const QString &filePath, const QString &assetId, bool duplicate);
     void finishCopy(const QString &assetId, const QImage &image, const QByteArray &original,
                     const QString &contentType);
     void handleAssetOriginalFetched(const QString &assetId, const QByteArray &bytes,
                                     const QString &contentType);
     void handleActiveEndpointChanged(bool usingLocal, const QString &activeUrl);
     void handleOnlineChanged(bool online);
-    void handleUploadQueueChanged(int pendingCount);
     void syncPendingLocalAssets();
     void handleTimelineBucketsLoaded(const QList<Aurora::TimeBucketInfo> &buckets,
                                      const Aurora::AssetSort &sort);
@@ -299,6 +297,7 @@ private:
     QSet<QString> m_favoriteRequests; // Sent from tile menus, awaiting a reply.
     TileSelection *m_selection;
     DownloadJob *m_downloadJob;
+    UploadStatus *m_uploadStatus;
     SelectionBar *m_selectionBar = nullptr;
     QWidget *m_toolbar = nullptr;
     QSet<QString> m_localAssetIds;
@@ -368,9 +367,6 @@ private:
     QString m_downloadInfoPendingAssetId;
     QSet<QString> m_pasteTempFiles;
     ImmichAsset m_currentAsset;
-    int m_uploadsCompleted = 0;
-    int m_uploadsFailed = 0;
-    int m_uploadsTotal = 0;
     bool m_loading = false;
     bool m_appendRequest = false;
     bool m_autoRefreshPending = false;

@@ -96,6 +96,8 @@ set(IMMICH_SOURCES
     src/ui/TileNavigation.h
     src/ui/TileSelection.cpp
     src/ui/TileSelection.h
+    src/ui/UploadStatus.cpp
+    src/ui/UploadStatus.h
     src/ui/pages/AboutPage.cpp
     src/ui/pages/AboutPage.h
     src/ui/pages/AppearancePage.cpp

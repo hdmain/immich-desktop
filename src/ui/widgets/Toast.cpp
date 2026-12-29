@@ -45,41 +45,56 @@ void Toast::showPending(QWidget *window, const QString &message, const QString &
 }
 
 void Toast::showProgress(QWidget *window, const QString &message, const QString &actionText,
-                         std::function<void()> action)
+                         std::function<void()> action, Transfer transfer)
 {
     if (!window)
         return;
-    Toast *toast = find(window, Kind::Progress);
-    if (!toast)
+    Toast *toast = find(window, Kind::Progress, transfer);
+    if (!toast) {
         toast = new Toast(window->window(), Kind::Progress);
+        toast->m_transfer = transfer;
+    }
     toast->m_onAction = std::move(action);
     toast->m_action->setText(actionText);
     toast->m_action->setVisible(!actionText.isEmpty());
-    toast->show(message, QStringLiteral(":/icons/download.svg"), Style::Progress);
+    toast->show(message,
+                transfer == Transfer::Upload ? QStringLiteral(":/icons/upload.svg")
+                                             : QStringLiteral(":/icons/download.svg"),
+                Style::Progress);
 }
 
-void Toast::setProgressText(QWidget *window, const QString &message)
+void Toast::setProgressText(QWidget *window, const QString &message, Transfer transfer)
 {
-    if (Toast *toast = window ? find(window, Kind::Progress) : nullptr) {
+    if (Toast *toast = window ? find(window, Kind::Progress, transfer) : nullptr) {
         toast->m_text->setText(message);
+        // Widen with a longer text, so a growing percentage doesn't wrap it.
+        const int width = toast->m_text->fontMetrics().horizontalAdvance(message) + 2;
+        toast->m_text->setMinimumWidth(qMax(toast->m_text->minimumWidth(),
+                                            qMin(width, toast->m_text->maximumWidth())));
         toast->adjustSize();
-        toast->reposition();
+        repositionAll(toast->parentWidget()); // A taller one moves those above it.
     }
 }
 
-void Toast::finishProgress(QWidget *window)
+void Toast::finishProgress(QWidget *window, Transfer transfer)
 {
-    if (Toast *toast = window ? find(window, Kind::Progress) : nullptr)
+    if (Toast *toast = window ? find(window, Kind::Progress, transfer) : nullptr)
         toast->fadeOut();
 }
 
-Toast *Toast::find(QWidget *window, Kind kind)
+Toast *Toast::find(QWidget *window, Kind kind, Transfer transfer)
 {
     for (Toast *toast : window->window()->findChildren<Toast *>(QString(), Qt::FindDirectChildrenOnly)) {
-        if (toast->m_kind == kind)
+        if (toast->m_kind == kind && (kind == Kind::Message || toast->m_transfer == transfer))
             return toast;
     }
     return nullptr;
+}
+
+void Toast::repositionAll(QWidget *window)
+{
+    for (Toast *toast : window->findChildren<Toast *>(QString(), Qt::FindDirectChildrenOnly))
+        toast->reposition();
 }
 
 Toast::Toast(QWidget *window, Kind kind)
@@ -120,9 +135,8 @@ Toast::Toast(QWidget *window, Kind kind)
     connect(m_fade, &QPropertyAnimation::finished, this, [this] {
         if (m_fade->endValue().toReal() == 0.0) {
             hide();
-            // A message toast above this one can move back down.
-            for (Toast *other : parentWidget()->findChildren<Toast *>(QString(), Qt::FindDirectChildrenOnly))
-                other->reposition();
+            // Toasts above this one can move back down.
+            repositionAll(parentWidget());
         }
     });
 
@@ -163,19 +177,20 @@ void Toast::show(const QString &message, const QString &iconResource, Style styl
         m_timer->start();
     else
         m_timer->stop();
-    for (Toast *other : parentWidget()->findChildren<Toast *>(QString(), Qt::FindDirectChildrenOnly))
-        other->reposition();
+    repositionAll(parentWidget());
 }
 
 void Toast::reposition()
 {
     const QWidget *window = parentWidget();
     int bottom = window->height() - 32;
-    // A message sits above a progress toast rather than on top of it.
-    if (m_kind == Kind::Message) {
-        if (const Toast *progress = find(const_cast<QWidget *>(window), Kind::Progress);
-            progress && progress->isVisible())
-            bottom = progress->y() - 10;
+    // Progress toasts stack in the order they appeared; a message sits above them.
+    for (const Toast *other :
+         window->findChildren<Toast *>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (other == this && m_kind == Kind::Progress)
+            break;
+        if (other != this && other->m_kind == Kind::Progress && !other->isHidden())
+            bottom -= other->height() + 10;
     }
     move((window->width() - width()) / 2, bottom - height());
 }

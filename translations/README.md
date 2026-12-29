@@ -45,8 +45,8 @@ GitHub's caches refresh. Embedded catalogs are still rebuilt for offline backups
 | Language | Code | Progress | Strings |
 | --- | --- | --- | ---: |
 | English | `en` | `██████████` 100% | 626 / 626 |
-| German (Deutsch) | `de` | `██░░░░░░░░` 25% | 159 / 626 |
-| French (Français) | `fr` | `██░░░░░░░░` 25% | 159 / 626 |
+| German (Deutsch) | `de` | `██░░░░░░░░` 25% | 157 / 626 |
+| French (Français) | `fr` | `██░░░░░░░░` 25% | 157 / 626 |
 | Polish (Polski) | `pl` | `█████████░` 87% | 542 / 626 |
 | Chinese (简体) | `zh_CN` | `█████████░` 87% | 542 / 626 |
 

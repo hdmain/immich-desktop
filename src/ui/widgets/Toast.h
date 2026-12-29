@@ -18,6 +18,9 @@ class Toast final : public QFrame {
     Q_OBJECT
 
 public:
+    // Which progress toast; a download and an upload can run at once.
+    enum class Transfer { Download, Upload };
+
     // Something went wrong. Reuses the window's message toast if one is showing.
     static void showMessage(QWidget *window, const QString &message,
                             const QString &iconResource = QStringLiteral(":/icons/circle-alert.svg"));
@@ -28,9 +31,11 @@ public:
     // Stays until finishProgress(); update it with setProgressText(). The action
     // button runs action (e.g. cancel) and is hidden when actionText is empty.
     static void showProgress(QWidget *window, const QString &message, const QString &actionText,
-                             std::function<void()> action);
-    static void setProgressText(QWidget *window, const QString &message);
-    static void finishProgress(QWidget *window);
+                             std::function<void()> action,
+                             Transfer transfer = Transfer::Download);
+    static void setProgressText(QWidget *window, const QString &message,
+                                Transfer transfer = Transfer::Download);
+    static void finishProgress(QWidget *window, Transfer transfer = Transfer::Download);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -41,12 +46,14 @@ private:
     enum class Style { Error, Info, Progress };
 
     Toast(QWidget *window, Kind kind);
-    static Toast *find(QWidget *window, Kind kind);
+    static Toast *find(QWidget *window, Kind kind, Transfer transfer = Transfer::Download);
+    static void repositionAll(QWidget *window);
     void show(const QString &message, const QString &iconResource, Style style);
     void reposition();
     void fadeOut();
 
     Kind m_kind;
+    Transfer m_transfer = Transfer::Download;
     QLabel *m_icon;
     QLabel *m_text;
     QPushButton *m_action;

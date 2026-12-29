@@ -2048,23 +2048,7 @@ to explore people, places, and recent media.</translation>
         <translation>Copy failed: %1</translation>
     </message>
     <message>
-        <location line="+15"/>
-        <location line="+755"/>
-        <source>Upload finished: %1 ok, %2 failed</source>
-        <translation>Upload finished: %1 ok, %2 failed</translation>
-    </message>
-    <message>
-        <location line="-747"/>
-        <source>%1 (%2 left)</source>
-        <translation>%1 (%2 left)</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Upload failed: %1 (%2 left)</source>
-        <translation>Upload failed: %1 (%2 left)</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="-723"/>
         <source>%1 failed: %2</source>
         <translation>%1 failed: %2</translation>
     </message>
@@ -2107,12 +2091,7 @@ Drop files here, paste with Ctrl+V, or use Upload to add media.</translation>
         <translation>%1 · remote</translation>
     </message>
     <message>
-        <location line="+15"/>
-        <source>Back online , resuming uploads…</source>
-        <translation>Back online , resuming uploads…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+16"/>
         <source>Back online , refreshing…</source>
         <translation>Back online , refreshing…</translation>
     </message>
@@ -2124,16 +2103,8 @@ Drop files here, paste with Ctrl+V, or use Upload to add media.</translation>
             <numerusform>%n items · offline</numerusform>
         </translation>
     </message>
-    <message numerus="yes">
-        <location line="+8"/>
-        <source>%n file(s) waiting to upload</source>
-        <translation>
-            <numerusform>%n file waiting to upload</numerusform>
-            <numerusform>%n files waiting to upload</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+73"/>
+        <location line="+81"/>
         <source>Preparing download…</source>
         <translation>Preparing download…</translation>
     </message>
@@ -2257,57 +2228,8 @@ Drop files here, paste with Ctrl+V, or use Upload to add media.</translation>
         <source>No supported media files to upload.</source>
         <translation>No supported media files to upload.</translation>
     </message>
-    <message numerus="yes">
-        <location line="+7"/>
-        <source>Queued %n file(s) for upload when online.</source>
-        <translation>
-            <numerusform>Queued %n file for upload when online.</numerusform>
-            <numerusform>Queued %n files for upload when online.</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+2"/>
-        <source>Uploading %n file(s)…</source>
-        <translation>
-            <numerusform>Uploading %n file…</numerusform>
-            <numerusform>Uploading %n files…</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+12"/>
-        <source>Uploading %1… %2% (%3 left)</source>
-        <translation>Uploading %1… %2% (%3 left)</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Uploading %1…</source>
-        <translation>Uploading %1…</translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Already on server: %1</source>
-        <translation>Already on server: %1</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+2"/>
-        <source>Uploaded %n file(s).</source>
-        <translation>
-            <numerusform>Uploaded %n file.</numerusform>
-            <numerusform>Uploaded %n files.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Duplicate skipped: %1 (%2 left)</source>
-        <translation>Duplicate skipped: %1 (%2 left)</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Uploaded %1 (%2 left)</source>
-        <translation>Uploaded %1 (%2 left)</translation>
-    </message>
-    <message>
-        <location line="+10"/>
+        <location line="+67"/>
         <source>Downloading… %1%</source>
         <translation>Downloading… %1%</translation>
     </message>
@@ -3417,6 +3339,76 @@ immich desktop  ·  %1</translation>
         <location line="+43"/>
         <source>Could not read a CA certificate from %1 (tried PEM and DER).</source>
         <translation>Could not read a CA certificate from %1 (tried PEM and DER).</translation>
+    </message>
+</context>
+<context>
+    <name>Aurora::UploadStatus</name>
+    <message>
+        <source>Uploading %1… %2%</source>
+        <translation>Uploading %1… %2%</translation>
+    </message>
+    <message>
+        <source>Uploading %1 of %2… %3%</source>
+        <translation>Uploading %1 of %2… %3%</translation>
+    </message>
+    <message numerus="yes">
+        <source>Uploading %n file(s)…</source>
+        <translation>
+            <numerusform>Uploading %n file…</numerusform>
+            <numerusform>Uploading %n files…</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) waiting to upload</source>
+        <translation>
+            <numerusform>%n file waiting to upload</numerusform>
+            <numerusform>%n files waiting to upload</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Back online, resuming uploads…</source>
+        <translation>Back online, resuming uploads…</translation>
+    </message>
+    <message>
+        <source>%1 (%2 left)</source>
+        <translation>%1 (%2 left)</translation>
+    </message>
+    <message>
+        <source>Uploaded %1</source>
+        <translation>Uploaded %1</translation>
+    </message>
+    <message>
+        <source>Already on server: %1</source>
+        <translation>Already on server: %1</translation>
+    </message>
+    <message>
+        <source>Upload failed: %1</source>
+        <translation>Upload failed: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n uploaded</source>
+        <translation>
+            <numerusform>%n uploaded</numerusform>
+            <numerusform>%n uploaded</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n skipped</source>
+        <translation>
+            <numerusform>%n skipped</numerusform>
+            <numerusform>%n skipped</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n failed</source>
+        <translation>
+            <numerusform>%n failed</numerusform>
+            <numerusform>%n failed</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1 (%2)</translation>
     </message>
 </context>
 </TS>

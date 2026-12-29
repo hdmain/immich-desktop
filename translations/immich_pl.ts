@@ -2062,23 +2062,7 @@ aby odkrywać osoby, miejsca i ostatnio dodane multimedia.</translation>
         <translation>Kopiowanie nie powiodło się: %1</translation>
     </message>
     <message>
-        <location line="+15"/>
-        <location line="+755"/>
-        <source>Upload finished: %1 ok, %2 failed</source>
-        <translation>Wysyłanie zakończone: poprawnie %1, błędy %2</translation>
-    </message>
-    <message>
-        <location line="-747"/>
-        <source>%1 (%2 left)</source>
-        <translation>%1 (pozostało: %2)</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Upload failed: %1 (%2 left)</source>
-        <translation>Wysyłanie nie powiodło się: %1 (pozostało: %2)</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="-723"/>
         <source>%1 failed: %2</source>
         <translation>Błąd działania „%1”: %2</translation>
     </message>
@@ -2121,12 +2105,7 @@ Upuść tutaj pliki, wklej je za pomocą Ctrl+V lub użyj przycisku Wyślij, aby
         <translation>%1 · zdalnie</translation>
     </message>
     <message>
-        <location line="+15"/>
-        <source>Back online , resuming uploads…</source>
-        <translation>Odzyskano połączenie, wznawianie wysyłania…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+16"/>
         <source>Back online , refreshing…</source>
         <translation>Odzyskano połączenie, odświeżanie…</translation>
     </message>
@@ -2139,17 +2118,8 @@ Upuść tutaj pliki, wklej je za pomocą Ctrl+V lub użyj przycisku Wyślij, aby
             <numerusform>%n elementów · bez połączenia</numerusform>
         </translation>
     </message>
-    <message numerus="yes">
-        <location line="+8"/>
-        <source>%n file(s) waiting to upload</source>
-        <translation>
-            <numerusform>%n plik oczekuje na wysłanie</numerusform>
-            <numerusform>%n pliki oczekują na wysłanie</numerusform>
-            <numerusform>%n plików oczekuje na wysłanie</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+73"/>
+        <location line="+81"/>
         <source>Preparing download…</source>
         <translation>Przygotowywanie pobierania…</translation>
     </message>
@@ -2275,60 +2245,8 @@ Upuść tutaj pliki, wklej je za pomocą Ctrl+V lub użyj przycisku Wyślij, aby
         <source>No supported media files to upload.</source>
         <translation>Brak obsługiwanych plików multimedialnych do wysłania.</translation>
     </message>
-    <message numerus="yes">
-        <location line="+7"/>
-        <source>Queued %n file(s) for upload when online.</source>
-        <translation>
-            <numerusform>Dodano %n plik do wysłania po odzyskaniu połączenia.</numerusform>
-            <numerusform>Dodano %n pliki do wysłania po odzyskaniu połączenia.</numerusform>
-            <numerusform>Dodano %n plików do wysłania po odzyskaniu połączenia.</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+2"/>
-        <source>Uploading %n file(s)…</source>
-        <translation>
-            <numerusform>Wysyłanie %n pliku…</numerusform>
-            <numerusform>Wysyłanie %n plików…</numerusform>
-            <numerusform>Wysyłanie %n plików…</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+12"/>
-        <source>Uploading %1… %2% (%3 left)</source>
-        <translation>Wysyłanie %1… %2% (pozostało: %3)</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Uploading %1…</source>
-        <translation>Wysyłanie %1…</translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Already on server: %1</source>
-        <translation>Już na serwerze: %1</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+2"/>
-        <source>Uploaded %n file(s).</source>
-        <translation>
-            <numerusform>Wysłano %n plik.</numerusform>
-            <numerusform>Wysłano %n pliki.</numerusform>
-            <numerusform>Wysłano %n plików.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Duplicate skipped: %1 (%2 left)</source>
-        <translation>Pominięto duplikat: %1 (pozostało: %2)</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Uploaded %1 (%2 left)</source>
-        <translation>Wysłano %1 (pozostało: %2)</translation>
-    </message>
-    <message>
-        <location line="+10"/>
+        <location line="+67"/>
         <source>Downloading… %1%</source>
         <translation>Pobieranie… %1%</translation>
     </message>
@@ -3439,6 +3357,81 @@ immich desktop  ·  %1</translation>
         <location line="+43"/>
         <source>Could not read a CA certificate from %1 (tried PEM and DER).</source>
         <translation>Nie udało się odczytać certyfikatu urzędu certyfikacji z %1 (sprawdzono PEM i DER).</translation>
+    </message>
+</context>
+<context>
+    <name>Aurora::UploadStatus</name>
+    <message>
+        <source>Uploading %1… %2%</source>
+        <translation>Wysyłanie %1… %2%</translation>
+    </message>
+    <message>
+        <source>Uploading %1 of %2… %3%</source>
+        <translation>Wysyłanie %1 z %2… %3%</translation>
+    </message>
+    <message numerus="yes">
+        <source>Uploading %n file(s)…</source>
+        <translation>
+            <numerusform>Wysyłanie %n pliku…</numerusform>
+            <numerusform>Wysyłanie %n plików…</numerusform>
+            <numerusform>Wysyłanie %n plików…</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) waiting to upload</source>
+        <translation>
+            <numerusform>%n plik oczekuje na wysłanie</numerusform>
+            <numerusform>%n pliki oczekują na wysłanie</numerusform>
+            <numerusform>%n plików oczekuje na wysłanie</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Back online, resuming uploads…</source>
+        <translation>Odzyskano połączenie, wznawianie wysyłania…</translation>
+    </message>
+    <message>
+        <source>%1 (%2 left)</source>
+        <translation>%1 (pozostało: %2)</translation>
+    </message>
+    <message>
+        <source>Uploaded %1</source>
+        <translation>Wysłano %1</translation>
+    </message>
+    <message>
+        <source>Already on server: %1</source>
+        <translation>Już na serwerze: %1</translation>
+    </message>
+    <message>
+        <source>Upload failed: %1</source>
+        <translation>Wysyłanie nie powiodło się: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n uploaded</source>
+        <translation>
+            <numerusform>%n wysłany</numerusform>
+            <numerusform>%n wysłane</numerusform>
+            <numerusform>%n wysłanych</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n skipped</source>
+        <translation>
+            <numerusform>%n pominięty</numerusform>
+            <numerusform>%n pominięte</numerusform>
+            <numerusform>%n pominiętych</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n failed</source>
+        <translation>
+            <numerusform>%n nieudany</numerusform>
+            <numerusform>%n nieudane</numerusform>
+            <numerusform>%n nieudanych</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1 (%2)</translation>
     </message>
 </context>
 </TS>

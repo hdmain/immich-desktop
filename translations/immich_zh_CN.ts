@@ -2030,23 +2030,7 @@ to explore people, places, and recent media.</source>
         <translation>复制失败：%1</translation>
     </message>
     <message>
-        <location line="+15"/>
-        <location line="+755"/>
-        <source>Upload finished: %1 ok, %2 failed</source>
-        <translation>上传完成：%1 成功，%2 失败</translation>
-    </message>
-    <message>
-        <location line="-747"/>
-        <source>%1 (%2 left)</source>
-        <translation>%1（剩余 %2）</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Upload failed: %1 (%2 left)</source>
-        <translation>上传失败：%1（剩余 %2）</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="-723"/>
         <source>%1 failed: %2</source>
         <translation>%1 失败：%2</translation>
     </message>
@@ -2089,12 +2073,7 @@ Drop files here, paste with Ctrl+V, or use Upload to add media.</source>
         <translation>%1 · 远程</translation>
     </message>
     <message>
-        <location line="+15"/>
-        <source>Back online , resuming uploads…</source>
-        <translation>已恢复联网，正在继续上传…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+16"/>
         <source>Back online , refreshing…</source>
         <translation>已恢复联网，正在刷新…</translation>
     </message>
@@ -2105,15 +2084,8 @@ Drop files here, paste with Ctrl+V, or use Upload to add media.</source>
             <numerusform>%n 项 · 离线</numerusform>
         </translation>
     </message>
-    <message numerus="yes">
-        <location line="+8"/>
-        <source>%n file(s) waiting to upload</source>
-        <translation>
-            <numerusform>%n 个文件等待上传</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+73"/>
+        <location line="+81"/>
         <source>Preparing download…</source>
         <translation>正在准备下载…</translation>
     </message>
@@ -2235,54 +2207,8 @@ Drop files here, paste with Ctrl+V, or use Upload to add media.</source>
         <source>No supported media files to upload.</source>
         <translation>没有可上传的受支持媒体文件。</translation>
     </message>
-    <message numerus="yes">
-        <location line="+7"/>
-        <source>Queued %n file(s) for upload when online.</source>
-        <translation>
-            <numerusform>已排队 %n 个文件，待联网后上传。</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+2"/>
-        <source>Uploading %n file(s)…</source>
-        <translation>
-            <numerusform>正在上传 %n 个文件…</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+12"/>
-        <source>Uploading %1… %2% (%3 left)</source>
-        <translation>正在上传 %1… %2%（剩余 %3）</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Uploading %1…</source>
-        <translation>正在上传 %1…</translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Already on server: %1</source>
-        <translation>已在服务器上：%1</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+2"/>
-        <source>Uploaded %n file(s).</source>
-        <translation>
-            <numerusform>已上传 %n 个文件。</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Duplicate skipped: %1 (%2 left)</source>
-        <translation>已跳过重复项：%1（剩余 %2）</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Uploaded %1 (%2 left)</source>
-        <translation>已上传 %1（剩余 %2）</translation>
-    </message>
-    <message>
-        <location line="+10"/>
+        <location line="+67"/>
         <source>Downloading… %1%</source>
         <translation>正在下载… %1%</translation>
     </message>
@@ -3391,6 +3317,71 @@ immich desktop  ·  %1</translation>
         <location line="+43"/>
         <source>Could not read a CA certificate from %1 (tried PEM and DER).</source>
         <translation>无法从 %1 读取 CA 证书（已尝试 PEM 和 DER 格式）。</translation>
+    </message>
+</context>
+<context>
+    <name>Aurora::UploadStatus</name>
+    <message>
+        <source>Uploading %1… %2%</source>
+        <translation>正在上传 %1… %2%</translation>
+    </message>
+    <message>
+        <source>Uploading %1 of %2… %3%</source>
+        <translation>正在上传第 %1 个（共 %2 个）… %3%</translation>
+    </message>
+    <message numerus="yes">
+        <source>Uploading %n file(s)…</source>
+        <translation>
+            <numerusform>正在上传 %n 个文件…</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) waiting to upload</source>
+        <translation>
+            <numerusform>%n 个文件等待上传</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Back online, resuming uploads…</source>
+        <translation>已恢复联网，正在继续上传…</translation>
+    </message>
+    <message>
+        <source>%1 (%2 left)</source>
+        <translation>%1（剩余 %2）</translation>
+    </message>
+    <message>
+        <source>Uploaded %1</source>
+        <translation>已上传 %1</translation>
+    </message>
+    <message>
+        <source>Already on server: %1</source>
+        <translation>已在服务器上：%1</translation>
+    </message>
+    <message>
+        <source>Upload failed: %1</source>
+        <translation>上传失败：%1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n uploaded</source>
+        <translation>
+            <numerusform>已上传 %n 个</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n skipped</source>
+        <translation>
+            <numerusform>跳过 %n 个</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n failed</source>
+        <translation>
+            <numerusform>失败 %n 个</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1（%2）</translation>
     </message>
 </context>
 </TS>

@@ -4,6 +4,7 @@
 #include "core/FolderSyncService.h"
 #include "core/ThemeManager.h"
 #include "ui/DownloadJob.h"
+#include "ui/UploadStatus.h"
 #include "ui/GridZoom.h"
 #include "ui/IconUtils.h"
 #include "ui/TileImageScheduler.h"
@@ -140,6 +141,7 @@ LibraryPage::LibraryPage(ThemeManager *themeManager, ImmichClient *client,
     , m_tileImages(new TileImageScheduler(client, [this] { scheduleVisibleMediaUpdate(); }, this))
     , m_selection(new TileSelection(this))
     , m_downloadJob(new DownloadJob(client, this, this))
+    , m_uploadStatus(new UploadStatus(client, this, this))
     , m_autoCheckTimer(new QTimer(this))
     , m_searchDebounce(new QTimer(this))
 {
@@ -658,8 +660,10 @@ LibraryPage::LibraryPage(ThemeManager *themeManager, ImmichClient *client,
     connect(m_client, &ImmichClient::imageLoadFailed,
             this, &LibraryPage::showThumbnailError);
     connect(m_client, &ImmichClient::requestFailed, this, &LibraryPage::showRequestError);
-    connect(m_client, &ImmichClient::uploadProgress, this, &LibraryPage::handleUploadProgress);
-    connect(m_client, &ImmichClient::assetUploaded, this, &LibraryPage::handleAssetUploaded);
+    connect(m_client, &ImmichClient::assetUploaded, this,
+            [this](const QString &filePath) { cleanupPasteTemp(filePath); });
+    connect(m_uploadStatus, &UploadStatus::finished, this,
+            [this] { QTimer::singleShot(600, this, &LibraryPage::refresh); });
     connect(m_client, &ImmichClient::assetInfoLoaded,
             this, &LibraryPage::handleAssetInfoLoaded);
     connect(m_client, &ImmichClient::assetInfoFailed,
@@ -732,8 +736,6 @@ LibraryPage::LibraryPage(ThemeManager *themeManager, ImmichClient *client,
     connect(m_client, &ImmichClient::activeEndpointChanged,
             this, &LibraryPage::handleActiveEndpointChanged);
     connect(m_client, &ImmichClient::onlineChanged, this, &LibraryPage::handleOnlineChanged);
-    connect(m_client, &ImmichClient::uploadQueueChanged, this,
-            &LibraryPage::handleUploadQueueChanged);
     if (m_folderSync) {
         connect(m_folderSync, &FolderSyncService::pendingLibraryAssetsChanged, this,
                 &LibraryPage::syncPendingLocalAssets);
@@ -2459,25 +2461,7 @@ void LibraryPage::showRequestError(const QString &operation, const QString &mess
             if (message.contains(QFileInfo(path).fileName()))
                 cleanupPasteTemp(path);
         }
-        if (!willRetry)
-            ++m_uploadsFailed;
-        const int remaining = m_client->pendingUploadCount();
-        if (remaining == 0 && !willRetry) {
-            const int completed = m_uploadsCompleted;
-            const int failed = m_uploadsFailed;
-            m_status->setText(
-                tr("Upload finished: %1 ok, %2 failed").arg(completed).arg(failed));
-            m_uploadsCompleted = 0;
-            m_uploadsFailed = 0;
-            m_uploadsTotal = 0;
-            if (completed > 0)
-                QTimer::singleShot(600, this, &LibraryPage::refresh);
-        } else {
-            m_status->setText(willRetry
-                                  ? tr("%1 (%2 left)").arg(message, QString::number(remaining))
-                                  : tr("Upload failed: %1 (%2 left)")
-                                        .arg(message, QString::number(remaining)));
-        }
+        m_uploadStatus->reportFailure(message, willRetry);
         return;
     }
     m_loading = false;
@@ -2852,10 +2836,11 @@ void LibraryPage::handleActiveEndpointChanged(bool usingLocal, const QString &ac
 void LibraryPage::handleOnlineChanged(bool online)
 {
     if (online) {
+        if (m_client->pendingUploadCount() > 0)
+            m_uploadStatus->reportResuming();
         if (m_showingCached || m_client->pendingUploadCount() > 0) {
-            m_status->setText(m_client->pendingUploadCount() > 0
-                                  ? tr("Back online , resuming uploads…")
-                                  : tr("Back online , refreshing…"));
+            if (m_client->pendingUploadCount() == 0)
+                m_status->setText(tr("Back online , refreshing…"));
             if (m_showingCached) {
                 // The initial reachability probe can beat the asynchronous cache read.
                 m_loading = false;
@@ -2865,13 +2850,6 @@ void LibraryPage::handleOnlineChanged(bool online)
     } else if (!m_showingCached && timelineItemCount() > 0) {
         m_status->setText(tr("%n item(s) · offline", nullptr, timelineItemCount()));
     }
-}
-
-void LibraryPage::handleUploadQueueChanged(int pendingCount)
-{
-    if (pendingCount <= 0 || m_client->isOnline())
-        return;
-    m_status->setText(tr("%n file(s) waiting to upload", nullptr, pendingCount));
 }
 
 void LibraryPage::openAssets(const QList<ImmichAsset> &assets, int index)
@@ -3051,7 +3029,7 @@ void LibraryPage::pasteFromClipboard()
     if (isSearchFieldFocused())
         return;
     if (!m_client->isConfigured()) {
-        m_status->setText(tr("Connect to Immich in Settings before uploading."));
+        Toast::showMessage(this, tr("Connect to Immich in Settings before uploading."));
         return;
     }
 
@@ -3060,7 +3038,7 @@ void LibraryPage::pasteFromClipboard()
     if (pasteClipboardImage())
         return;
 
-    m_status->setText(tr("Clipboard has no image or media files to upload."));
+    Toast::showMessage(this, tr("Clipboard has no image or media files to upload."));
 }
 
 bool LibraryPage::isSearchFieldFocused() const
@@ -3114,7 +3092,7 @@ bool LibraryPage::pasteClipboardImage()
             .arg(tempDir, QString::number(QDateTime::currentMSecsSinceEpoch()));
 
     if (!image.save(path, "PNG")) {
-        m_status->setText(tr("Could not save clipboard image for upload."));
+        Toast::showMessage(this, tr("Could not save clipboard image for upload."));
         return true;
     }
 
@@ -3327,7 +3305,7 @@ void LibraryPage::removeAssetsFromTimeline(const QStringList &assetIds)
 void LibraryPage::chooseFilesToUpload()
 {
     if (!m_client->isConfigured()) {
-        m_status->setText(tr("Connect to Immich in Settings before uploading."));
+        Toast::showMessage(this, tr("Connect to Immich in Settings before uploading."));
         return;
     }
 
@@ -3347,65 +3325,11 @@ void LibraryPage::enqueueUploads(const QStringList &paths)
             uploadable.append(QFileInfo(path).absoluteFilePath());
     }
     if (uploadable.isEmpty()) {
-        m_status->setText(tr("No supported media files to upload."));
+        Toast::showMessage(this, tr("No supported media files to upload."));
         return;
     }
 
-    m_uploadsTotal += uploadable.size();
-    if (!m_client->isOnline()) {
-        m_status->setText(
-            tr("Queued %n file(s) for upload when online.", nullptr, uploadable.size()));
-    } else {
-        m_status->setText(tr("Uploading %n file(s)…", nullptr, m_client->pendingUploadCount() +
-                                                          uploadable.size()));
-    }
     m_client->uploadAssets(uploadable);
-}
-
-void LibraryPage::handleUploadProgress(const QString &filePath, qint64 bytesSent,
-                                       qint64 bytesTotal)
-{
-    const QString name = QFileInfo(filePath).fileName();
-    if (bytesTotal > 0) {
-        const int percent = static_cast<int>((bytesSent * 100) / bytesTotal);
-        m_status->setText(tr("Uploading %1… %2% (%3 left)")
-                              .arg(name)
-                              .arg(percent)
-                              .arg(m_client->pendingUploadCount()));
-    } else {
-        m_status->setText(tr("Uploading %1…").arg(name));
-    }
-}
-
-void LibraryPage::handleAssetUploaded(const QString &filePath, const QString &assetId,
-                                      bool duplicate)
-{
-    Q_UNUSED(assetId);
-    cleanupPasteTemp(filePath);
-    ++m_uploadsCompleted;
-    const QString name = QFileInfo(filePath).fileName();
-    const int remaining = m_client->pendingUploadCount();
-    if (remaining == 0) {
-        const int completed = m_uploadsCompleted;
-        const int failed = m_uploadsFailed;
-        if (failed > 0) {
-            m_status->setText(
-                tr("Upload finished: %1 ok, %2 failed").arg(completed).arg(failed));
-        } else if (duplicate && completed == 1) {
-            m_status->setText(tr("Already on server: %1").arg(name));
-        } else {
-            m_status->setText(tr("Uploaded %n file(s).", nullptr, completed));
-        }
-        m_uploadsCompleted = 0;
-        m_uploadsFailed = 0;
-        m_uploadsTotal = 0;
-        if (completed > 0)
-            QTimer::singleShot(600, this, &LibraryPage::refresh);
-    } else {
-        m_status->setText(
-            duplicate ? tr("Duplicate skipped: %1 (%2 left)").arg(name).arg(remaining)
-                      : tr("Uploaded %1 (%2 left)").arg(name).arg(remaining));
-    }
 }
 
 bool LibraryPage::isUploadableFile(const QString &path) const
